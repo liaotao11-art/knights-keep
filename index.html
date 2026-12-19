@@ -741,10 +741,12 @@ function drawRune(x, y, value, lit) {            // strike-rune face, 16 x 14, 2
   g.text(value, x + ((16 - w) >> 1), y + (sc === 2 ? 2 : 5), lit ? ink : PALETTE.M, sc);
 }
 function drawPlate(x, y, value, s) {             // armour plate over the golem's belly: 13 x 7 at 1x, 26 x 14 at 2x
-  s = s || 1;
-  g.rect(x, y, 13 * s, 7 * s, PALETTE.S);                      // light steel frame
-  g.rect(x + s, y + s, 11 * s, 5 * s, PALETTE.K);              // dark screen: bright digits never merge with the frame
-  g.text(value, x + s + (((11 * s) - g.textWidth(value, s)) >> 1), y + s, PALETTE.W, s);
+  s = s || 1;                                    // 1 px black outline, white field, black digits;
+  const pad = s - 1;                             // at 2x one pixel of white above and below the digits
+  const w = 13 * s, h = 5 * s + 2 * pad + 2;
+  g.rect(x, y, w, h, PALETTE.K);
+  g.rect(x + 1, y + 1, w - 2, h - 2, PALETTE.W);
+  g.text(value, x + 1 + (((w - 2) - g.textWidth(value, s)) >> 1), y + 1 + pad, PALETTE.K, s);
 }
 
 /* ============================== ENGINE: LOOP, INPUT, SCALING ======================= */
