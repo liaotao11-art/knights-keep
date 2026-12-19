@@ -102,6 +102,22 @@ def main():
                 if g2[y][x] in hot and x >= 22 and y >= 24: g2[y][x] = Y
         put(g2, 25, 23, [O + Y + O]); put(g2, 26, 22, [Y]); put(g2, 24, 24, [O])
         b.update({'rows': rows, 'frames': {'flare': out(g2)}, 'finished': True})
+    # -------- Bess: a proper two-eyed face (brows, eyes, blush, nose, mouth), applied to every frame
+    b = sp['bess']
+    if not b.get('face'):
+        Ek = addcol(b, '#2E1E1E'); Pk = addcol(b, '#E8806A')
+        sk, sh, hair, hd, lip = KEYS[0], KEYS[2], KEYS[6], KEYS[9], KEYS[3]
+        FACE = [hd + hair * 8 + hd,
+                sh + sk + hd * 2 + sk * 2 + hd * 2 + sk + sh,
+                sh + sk * 2 + Ek + sk * 2 + Ek + sk * 2 + sh,
+                sh + Pk + sk + Ek + sk * 2 + Ek + sk + Pk + sh,
+                sh + sk * 3 + lip * 2 + sk * 3 + sh,
+                sh * 2 + sk * 6 + sh * 2]
+        def face(rows):
+            g = grid(rows); put(g, 8, 6, FACE); return out(g)
+        b['rows'] = face(b['rows'])
+        b['frames'] = {k: face(v) for k, v in b['frames'].items()}
+        b['face'] = True
     # -------- Odo: orb and coin cleaned; open-palm and change-counting poses
     o = sp['odo']
     if not o.get('finished'):
