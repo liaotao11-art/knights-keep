@@ -33,7 +33,8 @@ def js(spr_name, spr):
     out.append(f"    pal: {json.dumps(pal, separators=(',', ':'))},")
     out.append("    rows: [")
     out += [f'      "{r}",' for r in frames['']]
-    out.append("    ]" + ("," if len(frames) > 1 else ""))
+    extra = 'offsets' in spr
+    out.append("    ]" + ("," if len(frames) > 1 or extra else ""))
     if len(frames) > 1:
         out.append("    frames: {")
         for k, v in frames.items():
@@ -41,7 +42,8 @@ def js(spr_name, spr):
             out.append(f"      {k}: [")
             out += [f'        "{r}",' for r in v]
             out.append("      ],")
-        out.append("    }")
+        out.append("    }" + ("," if extra else ""))
+    if extra: out.append("    offsets: " + json.dumps(spr['offsets']))
     out.append("  },")
     return '\n'.join(out)
 

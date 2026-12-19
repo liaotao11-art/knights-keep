@@ -1,4 +1,9 @@
-knight
-stone_golem
-iron_golem
+bess
+cinderhoard
 granite_golem
+iron_golem
+knight
+odo
+pip
+stone_golem
+wick

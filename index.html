@@ -291,25 +291,46 @@ const CHAR_SPRITES = {
       ],
     }
   },
-  pip: { size: [12, 15],
-    pal: {"0":"#F9D08A","1":"#F8C29A","2":"#F6C08F","3":"#D4A334","4":"#CD9D31","5":"#D29A46","6":"#B37F33","7":"#AB7A27","8":"#A87826","9":"#A47625","A":"#9F6B2B","B":"#8D6A2B","C":"#7B5020","D":"#744620","E":"#654526","F":"#3C2F27","G":"#322B27","H":"#322922","I":"#2F2924","J":"#2F261F","K":"#2C251F","L":"#2D241D","M":"#2A2420","N":"#2A231E"},
+  pip: { size: [12, 16],
+    pal: {"K":"#2A231E","C":"#D4A334","c":"#A87826","F":"#F8C29A","P":"#E8806A","T":"#D4A334","t":"#A87826","N":"#7B5020","B":"#654526","Y":"#FFEA80","O":"#FF8E28","W":"#FFFFFF","g":"#8D6A2B"},
     rows: [
-      "...KKJ......",
-      ".G778DD.....",
-      ".ID7D777....",
-      "GJC8LLDLM...",
-      "GCBL111M....",
-      "GKN1111M....",
-      "G..J111M.I1.",
-      "...4JKLK4FH.",
-      "..G3DJ44AKEG",
-      "..G9JL44.B0B",
-      "...LLJ4L.B0B",
-      "..I94444..EF",
-      "...NKNDN....",
-      "...AK.AA....",
-      "..IIM.IIK...",
-    ]
+      "...KKKKK....",
+      "..KCCCCCK...",
+      ".KCCCCCCCK..",
+      "KCCcCCCCCCK.",
+      "KcKKKKKKKKK.",
+      ".K.KFFFFFK..",
+      "...KFFFKFK..",
+      "...KPFFFPK..",
+      "....KFFFK...",
+      "...KTTTTTKK.",
+      "..KTTTTTTKYK",
+      "..KTNNNNTKYK",
+      "..KTTTTTTKKK",
+      "...KtttttK..",
+      "...KBBKBBK..",
+      "...KKKKKKK..",
+    ],
+    frames: {
+      glow: [
+        "...KKKKK....",
+        "..KCCCCCK...",
+        ".KCCCCCCCK..",
+        "KCCcCCCCCCK.",
+        "KcKKKKKKKKK.",
+        ".K.KFFFFFK..",
+        "...KFFFKFK..",
+        "...KPFFFPK..",
+        "....KFFFK...",
+        "...KTTTTTKOO",
+        "..KTTTTTTKYO",
+        "..KTNNNNTKYO",
+        "..KTTTTTTKYK",
+        "...KtttttK..",
+        "...KBBKBBK..",
+        "...KKKKKKK..",
+      ],
+    }
   },
   stone_golem: { size: [20, 16],
     pal: {"0":"#2D2C31","1":"#4D5054","2":"#6B7275","3":"#A8A99D","4":"#DADACA","5":"#FFFFFF","6":"#2D2C31"},
@@ -375,7 +396,7 @@ const CHAR_SPRITES = {
     ]
   },
   bess: { size: [32, 34],
-    pal: {"0":"#FBBF7B","1":"#F9B779","2":"#D89157","3":"#D35C2C","4":"#8F6454","5":"#5A6357","6":"#A34C28","7":"#874D29","8":"#834B29","9":"#673628","A":"#593524","B":"#46413D","C":"#7B2F23","D":"#65281D","E":"#3C2927","F":"#43231E","G":"#322A2A","H":"#312020","I":"#311F1E","J":"#2E2525","K":"#2E1F1F","L":"#2E1E1E","M":"#2D1E1E","N":"#2D1D1D"},
+    pal: {"0":"#FBBF7B","1":"#F9B779","2":"#D89157","3":"#D35C2C","4":"#8F6454","5":"#5A6357","6":"#A34C28","7":"#874D29","8":"#834B29","9":"#673628","A":"#593524","B":"#46413D","C":"#7B2F23","D":"#65281D","E":"#3C2927","F":"#43231E","G":"#322A2A","H":"#312020","I":"#311F1E","J":"#2E2525","K":"#2E1F1F","L":"#2E1E1E","M":"#2D1E1E","N":"#2D1D1D","O":"#FFD860","P":"#FF8E28","Q":"#FFF4C0","R":"#7C877E"},
     rows: [
       ".........DDDDDD.................",
       ".......CDD6IKIKK................",
@@ -406,15 +427,53 @@ const CHAR_SPRITES = {
       "....EKK8AA8AFFFA77IM.GGDDDDDBGG.",
       "....EKKK88888888887K.GG5D3DDGGG.",
       "....GGGGKKHMLKMKGGN..GG53233BGG.",
-      "....EKGBGKH.JKGGBBNKKM22EIN7GGG.",
-      "....EMKHKK...EKKMK.H5BBBBK54BBGG",
-      "....GAAAHM...GAAHHK.GKBB55BBBBGG",
-      "....HA89AH...EAAA7LNJHBBBKGGGG..",
+      "....EKGBGKH.JKGGBBNKKRRRRRRRRRR.",
+      "....EMKHKK...EKKMK.H555555555555",
+      "....GAAAHM...GAAHHK.555555555555",
+      "....HA89AH...EAAA7LNNNNNNNNNNN..",
       "....LIMKKK...EGGGGEHGGMKGK......",
-    ]
+    ],
+    frames: {
+      flare: [
+        ".........DDDDDD.................",
+        ".......CDD6IKIKK................",
+        "......D66IKKCCCIK...............",
+        ".....CCCILCIIIMIIL..............",
+        ".....DDIICI66DDC33D.............",
+        "..H9HHDHI666DD0DDDD.............",
+        "...EKICCCDDDD00DDDD.............",
+        "....EKLHCCEL10H0DD..............",
+        "...ELII2200010H006..............",
+        "....C6CC0221022216..............",
+        "...C6CCDD223311136..............",
+        "...CDCCLLN1166666...............",
+        "....GMBBAA221136HH....HNKNH.....",
+        "...EH555M75522IM55K...K5278N....",
+        "..JKBB55K77555577KHK...J555HK...",
+        ".GKK5555H87LNNN7I5KK...HKL5KK...",
+        "EBB5555KKL7877877755K.ML7KMM....",
+        "GHH55KKBBL7AA8777KKBHKM8LM......",
+        "4102BBBHAAA7FFF7AA22877INK......",
+        "43HLMKKAAAFFF21FFL2IAILNLK......",
+        "EAA8HLAAAFF33321FF4NAAAA7K......",
+        "EAA8IBKLL5HI3322FFNHMIINK.......",
+        ".GKA7IMH5HKKI322FFM.GLK.21O.....",
+        "KHK877MKH55HI2332KM......POP....",
+        ".EAAAAGGAIKI323FFLM....GPGGGG...",
+        "GMHKLBKAAAAFF3377A7M..GG545BGG..",
+        "....EKK8AA8AFFFA77IM.GGDDDDDBGG.",
+        "....EKKK88888888887K.GG5DODDGGG.",
+        "....GGGGKKHMLKMKGGN..GG5O2OOBGG.",
+        "....EKGBGKH.JKGGBBNKKRRRRRRRRRR.",
+        "....EMKHKK...EKKMK.H555555555555",
+        "....GAAAHM...GAAHHK.555555555555",
+        "....HA89AH...EAAA7LNNNNNNNNNNN..",
+        "....LIMKKK...EGGGGEHGGMKGK......",
+      ],
+    }
   },
   odo: { size: [31, 35],
-    pal: {"0":"#F9BE8D","1":"#B7CFD7","2":"#DEB48D","3":"#DD815E","4":"#A48E84","5":"#647482","6":"#874E2C","7":"#864D2B","8":"#844D2B","9":"#864C2A","A":"#5D514E","B":"#3A4554","C":"#613324","D":"#302A2A","E":"#232223","F":"#221F1F","G":"#202022","H":"#1F1F20","I":"#1F1E1E","J":"#1E1F21","K":"#1E1E1F","L":"#1D1E1F","M":"#1D1D1E","N":"#1D1C1D"},
+    pal: {"0":"#F9BE8D","1":"#B7CFD7","2":"#DEB48D","3":"#DD815E","4":"#A48E84","5":"#647482","6":"#874E2C","7":"#864D2B","8":"#844D2B","9":"#864C2A","A":"#5D514E","B":"#3A4554","C":"#613324","D":"#302A2A","E":"#232223","F":"#221F1F","G":"#202022","H":"#1F1F20","I":"#1F1E1E","J":"#1E1F21","K":"#1E1E1F","L":"#1D1E1F","M":"#1D1D1E","N":"#1D1C1D","O":"#F0FAFF","P":"#8FB0BE","Q":"#FFCE40","R":"#CE9218","S":"#FFEA80"},
     rows: [
       "...............KLLLKH..........",
       "..............M511155MM........",
@@ -422,21 +481,21 @@ const CHAR_SPRITES = {
       "..............E1B4B5BBHG.......",
       ".............H4B4B4B5B5G.......",
       ".............GANFMKMN5BH.......",
-      "............M4EC00CC3N55E......",
-      "............KB0N000N0H5BK......",
-      "...111......KM0300000NB5M......",
-      "..1.111.....MH0N33F003BBE......",
-      "..11111.....MMCCNECC03B5E......",
-      "..11111.....KIHN00NI3N5GBH.....",
-      "...111.....MB5I3000EN5GB5BG....",
+      "..LLLL......M4EC00CC3N55E......",
+      ".L1O11L.....KB0N000N0H5BK......",
+      ".LO11PL.....KM0300000NB5M......",
+      ".L111PL.....MH0N33F003BBE......",
+      ".L11PPL.....MMCCNECC03B5E......",
+      "..LLLL......KIHN00NI3N5GBH.....",
+      "...........MB5I3000EN5GB5BG....",
       "..........KG4B5ENENB5B55MGBG...",
       "...EL....E55H4B4B5B5B5BHB55BG..",
       ".EM00E..K55BFK4B4B4B5MLB5555D..",
       "N0EE00IFLB5L6IFFLHMFNCKB5555BG.",
-      "I30300I8HEBG6F888887I8MBG55FFF.",
-      ".E3003I8M0I6I88787778FCBLBL333E",
-      "..DDDMCCE3F89977779978CNEFN003E",
-      ".....LEI33N8999778998HFE867I03N",
+      "I30300I8HEBG6F888887I8MBG5LLFF.",
+      ".E3003I8M0I6I88787778FCBLLQSL3E",
+      "..DDDMCCE3F89977779978CNELQRL3E",
+      ".....LEI33N8999778998HFE86LL03N",
       "........EEM897887778E000F77F3N.",
       "..........LIC8NEI88E03N00ICLD..",
       "..........HCIM155KF3IF003NHE...",
@@ -451,10 +510,86 @@ const CHAR_SPRITES = {
       "..........KF6CCCH...KCCCDH.....",
       "..........G887CEK...DC768K.....",
       "..........EHDMD......MDHDH.....",
-    ]
+    ],
+    frames: {
+      palm: [
+        "...............KLLLKH..........",
+        "..............M511155MM........",
+        "..............KMKMILIMBH.......",
+        "..............E1B4B5BBHG.......",
+        ".............H4B4B4B5B5G.......",
+        ".............GANFMKMN5BH.......",
+        "............M4EC00CC3N55E......",
+        "............KB0N000N0H5BK......",
+        "............KM0300000NB5M......",
+        "............MH0N33F003BBE......",
+        "............MMCCNECC03B5E......",
+        "............KIHN00NI3N5GBH.....",
+        "...........MB5I3000EN5GB5BG....",
+        "..........KG4B5ENENB5B55MGBG...",
+        "...EL....E55H4B4B5B5B5BHB55BG..",
+        ".EM00E..K55BFK4B4B4B5MLB5555D..",
+        "N0EE00IFLB5L6IFFLHMFNCKB5555BG.",
+        "I30300I8HEBG6F888887I8MBG5LLFF.",
+        ".E3003I8M0I6I88787778FCBLLQSL3E",
+        "..DDDMCCE3F89977779978CNELQRL3E",
+        ".....LEI33N8999778998HFE86LL03N",
+        "........EEM897887778E000F77F3N.",
+        "..........LIC8NEI88E03N00ICLD..",
+        "..........HCIM155KF3IF003NHE...",
+        "..........GHCI5C5HCIF330IF4K...",
+        ".........E5I6CFHFLIE3NMIE44E...",
+        ".........DBE886868C03ICL5MHD...",
+        "..........H888868C88FCCL5BL....",
+        "...........KGG8888888NMMJK.....",
+        "...........DBBIIKDDKLBB5BG.....",
+        "............KFIIK..LLMFMGE.....",
+        "............M8CCM...HC86I......",
+        "..........KF6CCCH...KCCCDH.....",
+        "..........G887CEK...DC768K.....",
+        "..........EHDMD......MDHDH.....",
+      ],
+      count: [
+        "...............KLLLKH..........",
+        "..............M511155MM........",
+        "..............KMKMILIMBH.......",
+        "..............E1B4B5BBHG.......",
+        ".............H4B4B4B5B5G.......",
+        ".............GANFMKMN5BH.......",
+        "............M4EC00CC3N55E......",
+        "............KB0N000N0H5BK......",
+        "............KM0300000NB5M......",
+        "....LL......MH0N33F003BBE......",
+        "...LQSL.....MMCCNECC03B5E......",
+        "...LQRL.....KIHN00NI3N5GBH.....",
+        "....LL.....MB5I3000EN5GB5BG....",
+        "..........KG4B5ENENB5B55MGBG...",
+        "...EL....E55H4B4B5B5B5BHB55BG..",
+        ".EM00E..K55BFK4B4B4B5MLB5555D..",
+        "N0EE00IFLB5L6IFFLHMFNCKB5555BG.",
+        "I30300I8HEBG6F888887I8MBG5LLFF.",
+        ".E3003I8M0I6I88787778FCBLLQSL3E",
+        "..DDDMCCE3F89977779978CNELQRL3E",
+        ".....LEI33N8999778998HFE86LL03N",
+        "........EEM897887778E000F77F3N.",
+        "..........LIC8NEI88E03N00ICLD..",
+        "..........HCIM155KF3IF003NHE...",
+        "..........GHCI5C5HCIF330IF4K...",
+        ".........E5I6CFHFLIE3NMIE44E...",
+        ".........DBE886868C03ICL5MHD...",
+        "..........H888868C88FCCL5BL....",
+        "...........KGG8888888NMMJK.....",
+        "...........DBBIIKDDKLBB5BG.....",
+        "............KFIIK..LLMFMGE.....",
+        "............M8CCM...HC86I......",
+        "..........KF6CCCH...KCCCDH.....",
+        "..........G887CEK...DC768K.....",
+        "..........EHDMD......MDHDH.....",
+      ],
+    }
   },
   wick: { size: [27, 33],
-    pal: {"0":"#F2C59B","1":"#F0B58B","2":"#E7A47C","3":"#C5A486","4":"#C69172","5":"#BA8164","6":"#9C806A","7":"#777365","8":"#906753","9":"#854F30","A":"#814B2B","B":"#686258","C":"#644C3F","D":"#714128","E":"#5F3C2B","F":"#563B30","G":"#543123","H":"#443B37","I":"#422A23","J":"#362C2A","K":"#352523","L":"#322221","M":"#2F201F","N":"#2D1E1E"},
+    pal: {"0":"#F2C59B","1":"#F0B58B","2":"#E7A47C","3":"#C5A486","4":"#C69172","5":"#BA8164","6":"#9C806A","7":"#777365","8":"#906753","9":"#854F30","A":"#814B2B","B":"#686258","C":"#644C3F","D":"#714128","E":"#5F3C2B","F":"#563B30","G":"#543123","H":"#443B37","I":"#422A23","J":"#362C2A","K":"#352523","L":"#322221","M":"#2F201F","N":"#2D1E1E","O":"#DCE8F0","P":"#9CB8D0"},
     rows: [
       "...........LLLLLK..........",
       ".........LK876336K.........",
@@ -462,9 +597,9 @@ const CHAR_SPRITES = {
       "........B6411111118........",
       ".......H66611122221C.......",
       ".......HB6621331113C.......",
-      ".......HHC715BB215BJ.......",
-      ".......C8GF883388C3C.......",
-      ".......C4888B63H8J6C.......",
+      ".......HHCNNNNBNNNNJ.......",
+      ".......C8GNOPNNNOPNC.......",
+      ".......C48NNNN3NNNNC.......",
       ".......F842266762CBC.......",
       "......NKFE42256555C...NNNNN",
       "....LLBHIK821355548...F333J",
@@ -489,10 +624,47 @@ const CHAR_SPRITES = {
       "...MGEDGK...KEDADL.........",
       "...NGAAAG...NMLLLN.........",
       "....LLLLL..................",
-    ]
+    ],
+    frames: {
+      react: [
+        "...........LLLLLK..........",
+        ".........LK876336K.........",
+        "........JC82116365J........",
+        "........B6411111118........",
+        ".......H66611122221C.......",
+        ".......HB6621331113C.......",
+        ".......HHCNNNNBNNNNC.......",
+        ".......C8GNOPNNNOPNC..NNNNN",
+        ".......C48NNNN3NNNNC..F333J",
+        ".......F842266762CB..H3007.",
+        "......NKFE42256555C..H006..",
+        "....LLBHIK821355548.K3066C.",
+        "....HB7BHIG5142225FHN0394E.",
+        "...HB777HEKC94112H.C30681C.",
+        "...C77BBHEKBC9FFFHJ70035D..",
+        "..H777BHCEEJKHJGKBBCHJKK...",
+        ".JBBJBJHGAAADAAAKBC........",
+        ".JB7BJNLLLDAAAAEKCB........",
+        "NJB77JA98CGAAAAK.JC........",
+        "LGH77J9948GAAAEK..NNNNN....",
+        "KGHHKKA948GGMKLGK..........",
+        "KDG811E958NIAGNGDN.........",
+        "KDG6116E59GEGDELGN.........",
+        ".LL921MKIKGAAAAKGN.........",
+        "...IIINKGGAEAAAAK..........",
+        "...NHHHIEDAAAAAAM..........",
+        "...NMMMIGDAAAGMLM..........",
+        "....NJJNNNNNNKJM...........",
+        "....NHHHJ...MJHL...........",
+        "....NGLLJ...KGGLL..........",
+        "...MGEDGK...KEDADL.........",
+        "...NGAAAG...NMLLLN.........",
+        "....LLLLL..................",
+      ],
+    }
   },
   cinderhoard: { size: [85, 52],
-    pal: {"0":"#EFDFA8","1":"#F1C857","2":"#EDB23D","3":"#DD8F22","4":"#DB7222","5":"#B46D26","6":"#D24A21","7":"#CD3E1E","8":"#C7391D","9":"#A1591B","A":"#AA421C","B":"#79431F","C":"#A4281B","D":"#89201A","E":"#752722","F":"#602723","G":"#6F1D1A","H":"#422224","I":"#302527","J":"#2D1A1A","K":"#1D181B","L":"#221316","M":"#1A1316","N":"#161317"},
+    pal: {"0":"#EFDFA8","1":"#F1C857","2":"#EDB23D","3":"#DD8F22","4":"#DB7222","5":"#B46D26","6":"#D24A21","7":"#CD3E1E","8":"#C7391D","9":"#A1591B","A":"#AA421C","B":"#79431F","C":"#A4281B","D":"#89201A","E":"#752722","F":"#602723","G":"#6F1D1A","H":"#422224","I":"#302527","J":"#2D1A1A","K":"#1D181B","L":"#221316","M":"#1A1316","N":"#161317","O":"#D8D0C0","P":"#A89E94"},
     rows: [
       "...................K.........I.......................................................",
       "..................IK.........K0......................................................",
@@ -509,28 +681,28 @@ const CHAR_SPRITES = {
       ".............L8C6747AGDDJMHLD88DDMN....IMNNN7DNNMDHHHEEEHHHGLEEE.....................",
       "............I677847LLD8CLJFJLD7DDLHL...KHNNNMDNHHNDHHEFEEEHHMDFN.....................",
       ".............HGC47J5JD7CDGGLMD87DDNNN...HMNNMDMHHHMDHFEEEEEEHMMN...........LI.LMN....",
-      ".......0.....HLGHMK0I677DNMKGD88CDM.....KHNNL7NHHHHMNHEEEEEFKKKE..........LK0KEMK....",
+      ".............HLGHMK0I677DNMKGD88CDM.....KHNNL7NHHHHMNHEEEEEFKKKE..........LK0KEMK....",
       ".............IKCGDDF6L88DLNM9DD8DDMK....IHNNH8DHHEEHMHEEEK.....KN......MKMELLEHEL....",
       ".............L68D7778L8CDLNL9D8CCDKE....HKNNM7DHHHFEHLFEI.......I......EN87DDMEFDD...",
-      ".......00...IA77777CM8CDLNBB4DC6CDLHM..KHNNNMLDNHEEEHNFN..............MK68GKIHHNHHE..",
-      "......000.IM6GD777CM78DK6NB59D8D8DMKK..IHNNN6CDMHEEEEHMK..............NLDE....KI.KKI.",
-      "......000.IG6JLC7LN8JKNKKMB43D77DMN....HNNN4CGMHEEEMNKNN..NN.........NKDDK.........I.",
-      ".......000IG776CJK7J....I9442DCDDLH...KHNM48GNHHEFMHN..NMFHK.........NJ8GK...........",
+      "............IA77777CM8CDLNBB4DC6CDLHM..KHNNNMLDNHEEEHNFN..............MK68GKIHHNHHE..",
+      "..........IM6GD777CM78DK6NB59D8D8DMKK..IHNNN6CDMHEEEEHMK..............NLDE....KI.KKI.",
+      "..........IG6JLC7LN8JKNKKMB43D77DMN....HNNN4CGMHEEEMNKNN..NN.........NKDDK.........I.",
+      "..........IG776CJK7J....I9442DCDDLH...KHNM48GNHHEFMHN..NMFHK.........NJ8GK...........",
       "...........H67KKKJC.....J99528D8DMFN.IHNM46MNHHFNFHHNNLFHHN..........NL8DK...........",
       "............JKILL7J....I3222C88DD.IK.MNN48MNNHHNMDGDDDDLMLNNKMNN.....NDL8D...........",
-      ".......990....ID7KK...I5955378DDMM.KHNND7DNNHHMDDDDCD8DD7DGMHHK.......MJ8DD..........",
-      "......50120....KD0....I2121C78DDNKINNM88DLNHMMDD7D887787D8DDDMNMM.....MEL8DDL........",
-      ".....N030290....K....934423778DDMNNNG77DDNNNEDD7883HHHH77888DDLEHN.....KELCCDIM......",
-      "....IK0MJ49BN0......I21111D888DDFNLL777DLNMDC773H3HFEEF3884C8DDGHN......MDDJ88DI.....",
-      "...IHJNI3B12HK.....I321221C6788DGGDC87DLNDDC73F91H3A330H77D888DDDNM......KGGJ88DI....",
-      "...IEJHN2KI1JN0....I25443C66788DC7D88DDNMD3F8H4E0FDF30A38DGD7888DDHHK......GGF88DJ...",
-      "....JJCJNMKHGJ0....211212C77C78CCC888DDD44GAFHEB2GFEE44FDM77778D8DMN........GMJ6CD...",
-      ".....MDJ6JBJJ0....N921222CCC7888C78CCC88F1DBF3F0EEHHEGGGL847477888DNNN......LML88DI..",
-      ".....IGJ8MDGJ0...IM232229D77887677888687FAB0GFF11GF6FFDDL4477777D8DDHH.......GF78DK..",
-      "......KGD88DD0...GL2255222D8CC7478DD7D68FG0B2FFFGGDGG3FM84747787D88DGN.M....NGL78DI..",
-      "........NKDDD8NIJDL3222222D877444C7HD8878F1B2HC6GG33939L44477DC8DD8DDGLFI.INHMC7CDK..",
-      "..........KDD88LCDM9222292DCD84477CDGD888FGGGGG33555559M7477888DDDD8DDDMNNNKL8888DG..",
-      "...........GDDCCDGNM555522CDD877C7DDLDDDDFH4D393555E5BBM8C7D88DDGDDDDDDDLLDJ7888DDI..",
+      "..............ID7KK...I5955378DDMM.KHNND7DNNHHMDDDDCD8DD7DGMHHK.......MJ8DD..........",
+      "...............KD0....I2121C78DDNKINNM88DLNHMMDD7D887787D8DDDMNMM.....MEL8DDL........",
+      "................K....934423778DDMNNNG77DDNNNEDD7883HHHH77888DDLEHN.....KELCCDIM......",
+      "............N0......I21111D888DDFNLL777DLNMDC773H3HFEEF3884C8DDGHN......MDDJ88DI.....",
+      "............HK.....I321221C6788DGGDC87DLNDD687776877768777D888DDDNM......KGGJ88DI....",
+      "............JN0....I25443C66788DC7D88DDNMD3687776877768777GD7888DDHHK......GGF88DJ...",
+      "............GJ0....211212C77C78CCC888DDD44G68777687776877777778D8DMN........GMJ6CD...",
+      "............J0....N921222CCC7888C78CCC88F1D68777687776877747477888DNNN......LML88DI..",
+      "............J0...IM232229D77887677888687FAB687776877768777477777D8DDHH.......GF78DK..",
+      "............D0...GL2255222D8CC7478DD7D68FG0687776877768777747787D88DGN.M....NGL78DI..",
+      "........NKDDD8NIJDL3222222D877444C7HD8878F1687776877768777477DC8DD8DDGLFI.INHMC7CDK..",
+      "..........KDD88LCDM9222292DCD84477CDGD888FG68777687776877777888DDDD8DDDMNNNKL8888DG..",
+      "...........GDDCCDGNM555522CDD877C7DDLDDDDFH6877768777687777D88DDGDDDDDDDLLDJ7888DDI..",
       "...........IDDDDDGNM5222223DDJD77777CNDDGDD93345FNMNNNNMDD8D88DNNMDDD888D888888DDGI..",
       ".........00IKDDDGFNNB4333334JLMD76778MJH533B555MNNNNNNNNNDDDDDDNBBFDDDDDD888D8DDG9...",
       "........5994HGGDFMKBJB9453555BBMED877DL5555959LJBJ599NNNNNGDDDDDNBB5GDDDDDDDDDGE5H...",
@@ -546,7 +718,39 @@ const CHAR_SPRITES = {
       "..........599...55499...H..IF.01229.555.9102990999900.91229...95399...9950...........",
       ".................555..........51220.....5599....00....59359....555...................",
       "..............................5559......................99...........................",
-    ]
+    ],
+    frames: {
+      claw: [
+        "..........",
+        ".....990..",
+        "....50120.",
+        "...N030290",
+        "..IK0MJ49B",
+        ".IHJNI3B12",
+        ".IEJHN2KI1",
+        "..JJCJNMKH",
+        "...MDJ6JBJ",
+        "...IGJ8MDG",
+        "....KGD88D",
+      ],
+      smoke0: [
+        ".P..",
+        ".OP.",
+        ".OP.",
+        "P.O.",
+        "..P.",
+        "....",
+      ],
+      smoke1: [
+        "..P.",
+        ".PO.",
+        ".OP.",
+        "..OP",
+        "P...",
+        "....",
+      ],
+    },
+    offsets: {"claw": [2, 23], "smoke0": [6, 14], "smoke1": [6, 14]}
   },
 };
 /*@CHAR_SPRITES:END*/
@@ -595,7 +799,10 @@ function bakeAll() {
   for (const n in CHAR_SPRITES) {
     const s = CHAR_SPRITES[n];
     register(n, bake(s.rows, s.pal));
-    if (s.frames) for (const f in s.frames) register(n + '.' + f, bake(s.frames[f], s.pal));
+    if (s.frames) for (const f in s.frames) {
+      register(n + '.' + f, bake(s.frames[f], s.pal));
+      if (s.offsets && s.offsets[f]) { ART[n + '.' + f].ox = s.offsets[f][0]; ART[n + '.' + f].oy = s.offsets[f][1]; }
+    }
   }
   // golem hit frames: squashed by 1 px (a body row removed), outline tinted red
   ['stone_golem', 'iron_golem', 'granite_golem'].forEach(function (n) {
@@ -710,6 +917,9 @@ const cv = document.getElementById('screen');
 const ctx = cv.getContext('2d');
 ctx.imageSmoothingEnabled = false;
 const g = {
+  part(name, x, y, dx, dy) {          // an animated part of a bigger sprite, at its own offset inside it
+    const a = ART[name]; if (a) ctx.drawImage(a.c, (x + (a.ox || 0) + (dx || 0)) | 0, (y + (a.oy || 0) + (dy || 0)) | 0);
+  },
   sprite(name, x, y, flipped) { const a = ART[name]; if (a) ctx.drawImage(flipped ? a.f : a.c, x | 0, y | 0); },
   rect(x, y, w, h, col) { ctx.fillStyle = col; ctx.fillRect(x | 0, y | 0, w, h); },
   tile(name, x, y, w, h) {            // repeat a baked sprite across a w x h area
@@ -747,6 +957,11 @@ function drawPlate(x, y, value, s) {             // armour plate over the golem'
   g.rect(x, y, w, h, PALETTE.K);
   g.rect(x + 1, y + 1, w - 2, h - 2, PALETTE.W);
   g.text(value, x + 1 + (((w - 2) - g.textWidth(value, s)) >> 1), y + 1 + pad, PALETTE.K, s);
+}
+
+function drawPlaque(x, y, value) {               // 15 x 9 hide-value plaque on the dragon's flank
+  g.rect(x, y, 15, 9, PALETTE.K); g.rect(x + 1, y + 1, 13, 7, PALETTE.W);
+  g.text(value, x + 1 + ((13 - g.textWidth(value)) >> 1), y + 2, PALETTE.K);
 }
 
 /* ============================== ENGINE: LOOP, INPUT, SCALING ======================= */
@@ -870,9 +1085,20 @@ const Scenes = {
       drawRune(180, r2 - 1, 7, true); drawRune(198, r2 - 1, 12, true); drawRune(216, r2 - 1, 9, false);
       g.text('0123456789', 240, r2 + 4, PALETTE.S);
       // row 2: the room figures and the dragon
-      const r3 = 72;
-      g.sprite('wick', 6, r3 + 14); g.sprite('bess', 40, r3 + 13); g.sprite('odo', 78, r3 + 12);
-      g.sprite('cinderhoard', 118, r3 + 8);
+      const r3 = 66, f2 = framesAt(2), f3 = framesAt(3);
+      // each figure: idle frame, then its one reaction / animation frame
+      g.sprite('pip', 6, r3 + 14); g.sprite('pip.glow', 22, r3 + 14);
+      g.sprite('wick', 40, r3 + 2); g.sprite('wick.react', 68, r3 + 2);
+      g.sprite('bess', 98, r3 + 1); g.sprite('bess.flare', 132, r3 + 1);
+      g.sprite('odo', 170, r3); g.sprite('odo.palm', 203, r3); g.sprite('odo.count', 236, r3);
+      // the dragon: claw and smoke animate; left copy has the runtime plaque, right copy shows the blanked flank
+      [[6, true], [120, false]].forEach(function (d) {
+        const dx = d[0], dy = 112;
+        g.sprite('cinderhoard', dx, dy);
+        g.part('cinderhoard.claw', dx, dy, 0, f2 % 2 ? -1 : 0);
+        g.part(f3 % 2 ? 'cinderhoard.smoke1' : 'cinderhoard.smoke0', dx, dy);
+        if (d[1]) drawPlaque(dx + 43, dy + 28, 824);
+      });
     },
   },
 };
