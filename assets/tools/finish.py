@@ -22,31 +22,30 @@ def put(c, y, x, s):
 def rows(c): return [''.join(r) for r in c]
 
 def knight_body(c, bob=0):
-    """Everything above the legs. bob shifts the whole upper body down by 1 (idle frame 2)."""
-    b = bob
+    """Everything above the legs. bob shifts the whole upper body down by 1 (idle frame 2).
+    Head and plume sit at x offset hx so the helm is centred on the torso (centre column 13)."""
+    b = bob; hx = 1
     # plume: curls back (left) past the shoulder
-    put(c,0+b,10,"KKKK")
-    put(c,1+b, 8,"KRRRRRK")
-    put(c,2+b, 6,"KRRRRRRRrK")
-    put(c,3+b, 4,"KRRrrRRRrrK")
-    put(c,4+b, 3,"KRrrKKKKKK")
-    put(c,5+b, 3,"KrrK")
-    put(c,6+b, 4,"KrK")
-    put(c,7+b, 5,"KK")
-    # great helm
-    put(c,4+b, 9,"  KKKKK") if False else None
-    put(c,4+b,10,"KKKKK")
-    put(c,5+b, 8,"KSSSsssdK")
-    put(c,6+b, 7,"KSSSSsssddK")
-    put(c,7+b, 7,"KSSSsssssdK")
-    put(c,8+b, 7,"KSsKKKKKKdK")        # eye slit
-    put(c,9+b, 7,"KSsKKKKWKdK")        # slit + glint
-    put(c,10+b,7,"KSSssssssdK")
-    put(c,11+b,7,"KSsdsdsdsdK")        # breaths
-    put(c,12+b,8,"KSssssddK")
-    put(c,13+b,9,"KKKKKKK")
-    # shoulders + torso: tabard blue, red chevron, brown belt with gold buckle
-    put(c,14+b, 7,"KSsKbBBBBBsK")[None] if False else None
+    put(c,0+b,10+hx,"KKKK")
+    put(c,1+b, 8+hx,"KRRRRRK")
+    put(c,2+b, 6+hx,"KRRRRRRRrK")
+    put(c,3+b, 4+hx,"KRRrrRRRrrK")
+    put(c,4+b, 3+hx,"KRrrKKKKKK")
+    put(c,5+b, 3+hx,"KrrK")
+    put(c,6+b, 4+hx,"KrK")
+    put(c,7+b, 5+hx,"KK")
+    # great helm: single dark eye slit, no glint
+    put(c,4+b,10+hx,"KKKKK")
+    put(c,5+b, 8+hx,"KSSSsssdK")
+    put(c,6+b, 7+hx,"KSSSSsssddK")
+    put(c,7+b, 7+hx,"KSSSsssssdK")
+    put(c,8+b, 7+hx,"KSsKKKKKKdK")
+    put(c,9+b, 7+hx,"KSsKKKKKKdK")
+    put(c,10+b,7+hx,"KSSssssssdK")
+    put(c,11+b,7+hx,"KSsdsdsdsdK")
+    put(c,12+b,8+hx,"KSssssddK")
+    put(c,13+b,9+hx,"KKKKKKK")
+    # torso: tabard blue, red chevron, brown belt with gold buckle
     put(c,14+b, 8,"KsSKBBBBKsK")
     put(c,15+b, 8,"KsKBRBBRBKK")
     put(c,16+b, 8,"KdKBBRRBBKK")
@@ -55,20 +54,17 @@ def knight_body(c, bob=0):
     put(c,19+b, 9,"KnnnGGnnK")
     put(c,20+b, 9,"KBBBBBBbK")
     put(c,21+b, 9,"KBBBBBbbK")
-    # sword arm + short sword held point-up on the right
+    # sword arm + short sword held point-up on the right (blade at x20..22)
     put(c,15+b,17,"KsK")
-    put(c,16+b,17,"KsK") if False else None
     put(c,17+b,17,"KSK")
     put(c,18+b,17,"KssK")
-    put(c,19+b,18,"KGgK") if False else None
-    # blade
-    for y in range(8,17): put(c,y+b,19,"KSK")
-    put(c,7+b,19,"KWK")
-    put(c,6+b,20,"K")
-    put(c,17+b,18,"KGGGK")
-    put(c,18+b,19,"KgK")
-    put(c,19+b,19,"KGK")
-    put(c,20+b,19,"KKK")
+    for y in range(8,17): put(c,y+b,20,"KSK")
+    put(c,7+b,20,"KWK")
+    put(c,6+b,21,"K")
+    put(c,17+b,19,"KGGGK")
+    put(c,18+b,20,"KgK")
+    put(c,19+b,20,"KGK")
+    put(c,20+b,20,"KKK")
     # heater shield on the left arm: four quarters, one charge each
     sh = ["KKKKKKKK","K111222K","K1g12v2K","K111222K","K333444K","K3r34b4K","K333444K",".K3344K.","..K34K..","...KK..."]
     for i, r in enumerate(sh): put(c,14+i+b,0,r)
@@ -101,7 +97,7 @@ def build_knight():
             if tmp[y][x] != '.': s[y][x] = tmp[y][x]
     # erase raised sword
     for y in range(5, 22):
-        for x in range(17, 23): s[y][x] = '.'
+        for x in range(19 if y < 14 else 17, 23): s[y][x] = '.'
     put(s,15,17,"KsK"); put(s,16,17,"KsK"); put(s,17,17,"KSK")
     put(s,16,17,"KKKKKKKKKKKKKK") ; put(s,17,17,"KsGGSSSSSSSSSSSK")
     put(s,18,17,"KKGgKKKKKKKKKKKKK")
