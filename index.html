@@ -1,0 +1,898 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-fullscreen">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Knight's Keep</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0E0D1A; }
+  body {
+    touch-action: none; -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    box-sizing: border-box;
+  }
+  #screen {
+    position: absolute; left: 0; top: 0; display: block;
+    image-rendering: pixelated; image-rendering: crisp-edges; image-rendering: -webkit-optimize-contrast; image-rendering: pixelated;
+    touch-action: none; background: #0E0D1A;
+  }
+</style>
+</head>
+<body>
+<canvas id="screen" width="320" height="180"></canvas>
+<script>
+'use strict';
+/* =====================================================================================
+   KNIGHT'S KEEP
+   One file, top to bottom: PALETTE, SPRITES, ART (boot-time baking), engine (loop, input,
+   scaling), scenes, boot. M0 = shell, M1 = art system + the mockup screen as a static scene.
+   ===================================================================================== */
+
+/* ============================== PALETTE ============================================ */
+// Seventeen actor colours (spec "Palette"), then the fixed terrain set. Nothing outside this list
+// is used by world sprites; the nine approved characters carry their own palettes beside their rows.
+const PALETTE = {
+  K: '#1A162C', S: '#DCE6F4', s: '#98AAC6', d: '#566686',          // outline, steel light / mid / dark
+  B: '#2E70E0', b: '#1A44A0', R: '#E64038', r: '#A42020',          // tabard blue + shadow, red + shadow
+  G: '#FFCE40', g: '#CE9218', W: '#FFFFFF',                        // gold, gold shadow, glint
+  O: '#FF8E28', Y: '#FFEA80', E: '#7EFAA6',                        // flame outer, flame inner, enemy eye glow
+  M: '#7684A6', m: '#4A5676', L: '#A4B2D2',                        // golem body, shadow, highlight
+  // terrain
+  a: '#4C587C', c: '#303A56', f: '#647298',                        // wall, mortar, highlight
+  e: '#96643A', q: '#603C22', j: '#BA8652',                        // earth, mortar, highlight
+  p: '#68CC60', P: '#9CEE88',                                      // grass cap, top line
+  k: '#60CCFF', u: '#68CC60', v: '#54B450',                        // sky, hills
+  z: '#262E48', H: '#141428',                                      // window frame, HUD bar
+  n: '#8A5A32',                                                    // leather brown (belts, torch stick)
+};
+const HUD_RULE = ['#302C4E', '#544C7C'];                           // two rule lines under the HUD bar
+
+/* ============================== SPRITES ============================================ */
+// World and HUD sprites: ASCII maps, one char per pixel, '.' transparent, keys from PALETTE.
+const WORLD_SPRITES = {
+  heart_full: [
+    '.KK.KK.',
+    'KRWRRRK',
+    'KRRRRRK',
+    'KRRRRrK',
+    '.KRRrK.',
+    '..KRK..',
+    '...K...' ],
+  heart_empty: [
+    '.KK.KK.',
+    'KmmmmmK',
+    'KmmmmmK',
+    'KmmmmmK',
+    '.KmmmK.',
+    '..KmK..',
+    '...K...' ],
+  // badge shield 14x16 template: A = upper field, C = lower field, G/g = gold rim (tinctures remapped at boot)
+  badge: [
+    'GGGGGGGGGGGGGG',
+    'GAAAAAAAAAAAAg',
+    'GAAAAAAAAAAAAg',
+    'GAAAAAAAAAAAAg',
+    'GAAAAAAAAAAAAg',
+    'GAAAAAAAAAAAAg',
+    'GCCCCCCCCCCCCg',
+    'GCCCCCCCCCCCCg',
+    '.GCCCCCCCCCCg.',
+    '.GCCCCCCCCCCg.',
+    '..GCCCCCCCCg..',
+    '..GCCCCCCCCg..',
+    '...GCCCCCCg...',
+    '....GCCCCg....',
+    '.....GCCg.....',
+    '......gg......' ],
+  // strike-rune faces are drawn by code (rect + glyph); the coin and flame are ASCII
+  coin0: [
+    '..KKKK..',
+    '.KYGGGK.',
+    'KYGGGGgK',
+    'KYGggGgK',
+    'KYGggGgK',
+    'KGGggGgK',
+    'KGGggGgK',
+    'KGGGGggK',
+    '.KGGggK.',
+    '..KKKK..' ],
+  coin1: [
+    '..KKKK..',
+    '..KYGGK.',
+    '.KYGGgK.',
+    '.KYGgGK.',
+    '.KYGgGK.',
+    '.KGGgGK.',
+    '.KGGgGK.',
+    '.KGGGgK.',
+    '..KGGgK.',
+    '..KKKK..' ],
+  coin2: [
+    '...KK...',
+    '...KGK..',
+    '...KGK..',
+    '...KGK..',
+    '...KgK..',
+    '...KgK..',
+    '...KgK..',
+    '...KgK..',
+    '...KgK..',
+    '...KK...' ],
+  flame0: [
+    '....O....',
+    '...OO.O..',
+    '...OOOO..',
+    '..OOYOO..',
+    '.OOOYYOO.',
+    '.OOYYYOO.',
+    '.OYYYYYO.',
+    '.OYYYYYO.',
+    '..OYYYO..',
+    '...OOO...' ],
+  flame1: [
+    '.....O...',
+    '..O.OO...',
+    '..OOOO...',
+    '..OOYOO..',
+    '.OOYYOOO.',
+    '.OOYYYOO.',
+    '.OYYYYYO.',
+    '.OYYYYYO.',
+    '..OYYYO..',
+    '...OOO...' ],
+  stone_block: [   // 16x14 stone platform block
+    'KKKKKKKKKKKKKKKK',
+    'KSSSSSSSSSSSSSsK',
+    'KSSSSSSSSSSSSssK',
+    'KSSSSSSSSSSSSssK',
+    'KSSSSSSSSSSSSssK',
+    'KSSSSSSSSSSSSssK',
+    'KSSSSSSSSSSSSssK',
+    'KSSSSSSSSSSSSssK',
+    'KSSSSSSSSSSSSssK',
+    'KSSSSSSSSSSSSssK',
+    'KssssssssssssssK',
+    'KssssssssssssssK',
+    'KssssssssssssssK',
+    'KKKKKKKKKKKKKKKK' ],
+};
+
+// 3 x 5 digit glyphs, 0 to 9, row-major. All numbers in the game, on golems and the dragon included,
+// are drawn at runtime from these; they are never baked into sprite art.
+const DIGITS = ['111101101101111','010110010010111','111001111100111','111001111001111','101101111001001',
+                '111100111001111','111100111101111','111001001010010','111101111101111','111101111001111'];
+
+// The nine approved characters (assets/sprites.json), inlined by assets/tools/inline.py.
+// Each has its own palette (char -> hex) beside its rows. Hand-finished: knight, stone/iron/granite golem.
+/*@CHAR_SPRITES:BEGIN (generated by assets/tools/inline.py from assets/sprites.json; do not hand-edit)*/
+const CHAR_SPRITES = {
+  knight: { size: [23, 27],
+    pal: {"K":"#1A162C","S":"#DCE6F4","s":"#98AAC6","d":"#566686","B":"#2E70E0","b":"#1A44A0","R":"#E64038","r":"#A42020","G":"#FFCE40","g":"#CE9218","W":"#FFFFFF","n":"#8A5A32","1":"#FFCE40","2":"#3CAA58","3":"#E64038","4":"#2E70E0","v":"#1F7A3C"},
+    rows: [
+      "..........KKKK.........",
+      "........KRRRRRK........",
+      "......KRRRRRRRrK.......",
+      "....KRRrrRRRrrK........",
+      "...KRrrKKKKKKKK........",
+      "...KrrK.KSSSsssdK......",
+      "....KrKKSSSSsssddK..K..",
+      ".....KKKSSSsssssdK.KWK.",
+      ".......KSsKKKKKKdK.KSK.",
+      ".......KSsKKKKWKdK.KSK.",
+      ".......KSSssssssdK.KSK.",
+      ".......KSsdsdsdsdK.KSK.",
+      "........KSssssddK..KSK.",
+      ".........KKKKKKK...KSK.",
+      "KKKKKKKKKsSKBBBBKsKKSK.",
+      "K111222KKsKBRBBRBKsKSK.",
+      "K1g12v2KKdKBBRRBBKKKSK.",
+      "K111222KKKBBBBBBBKKGGGK",
+      "K333444K.KBBBBBBdKsKgK.",
+      "K3r34b4K.KnnnGGnnK.KGK.",
+      "K333444K.KBBBBBBbK.KKK.",
+      ".K3344K..KBBBBBbbK.....",
+      "..K34K...KdddddddK.....",
+      "...KK....KdsKKKsdK.....",
+      ".........KdsK.KsdK.....",
+      "........KnnnK.KnnnK....",
+      "........KKKKK.KKKKK....",
+    ],
+    frames: {
+      idle2: [
+        ".......................",
+        "..........KKKK.........",
+        "........KRRRRRK........",
+        "......KRRRRRRRrK.......",
+        "....KRRrrRRRrrK........",
+        "...KRrrKKKKKKKK........",
+        "...KrrK.KSSSsssdK......",
+        "....KrKKSSSSsssddK..K..",
+        ".....KKKSSSsssssdK.KWK.",
+        ".......KSsKKKKKKdK.KSK.",
+        ".......KSsKKKKWKdK.KSK.",
+        ".......KSSssssssdK.KSK.",
+        ".......KSsdsdsdsdK.KSK.",
+        "........KSssssddK..KSK.",
+        ".........KKKKKKK...KSK.",
+        "KKKKKKKKKsSKBBBBKsKKSK.",
+        "K111222KKsKBRBBRBKsKSK.",
+        "K1g12v2KKdKBBRRBBKKKSK.",
+        "K111222KKKBBBBBBBKKGGGK",
+        "K333444K.KBBBBBBdKsKgK.",
+        "K3r34b4K.KnnnGGnnK.KGK.",
+        "K333444K.KBBBBBBbK.KKK.",
+        ".K3344K..KdddddddK.....",
+        "..K34K...KdsKKKsdK.....",
+        "...KK....KdsK.KsdK.....",
+        "........KnnnK.KnnnK....",
+        "........KKKKK.KKKKK....",
+      ],
+      walk: [
+        "..........KKKK.........",
+        "........KRRRRRK........",
+        "......KRRRRRRRrK.......",
+        "....KRRrrRRRrrK........",
+        "...KRrrKKKKKKKK........",
+        "...KrrK.KSSSsssdK......",
+        "....KrKKSSSSsssddK..K..",
+        ".....KKKSSSsssssdK.KWK.",
+        ".......KSsKKKKKKdK.KSK.",
+        ".......KSsKKKKWKdK.KSK.",
+        ".......KSSssssssdK.KSK.",
+        ".......KSsdsdsdsdK.KSK.",
+        "........KSssssddK..KSK.",
+        ".........KKKKKKK...KSK.",
+        "KKKKKKKKKsSKBBBBKsKKSK.",
+        "K111222KKsKBRBBRBKsKSK.",
+        "K1g12v2KKdKBBRRBBKKKSK.",
+        "K111222KKKBBBBBBBKKGGGK",
+        "K333444K.KBBBBBBdKsKgK.",
+        "K3r34b4K.KnnnGGnnK.KGK.",
+        "K333444K.KBBBBBBbK.KKK.",
+        ".K3344K..KBBBBBbbK.....",
+        "..K34K...KdddddddK.....",
+        "...KK...KdsK..KdsK.....",
+        ".......KdsK....KdsK....",
+        "......KnnnK....KnnnK...",
+        "......KKKKK....KKKKK...",
+      ],
+      strike: [
+        "..........KKKK................",
+        "........KRRRRRK...............",
+        "......KRRRRRRRrK..............",
+        "....KRRrrRRRrrK...............",
+        "...KRrrKKKKKKKK...............",
+        "...KrrK.KSSSsssdK.............",
+        "....KrKKSSSSsssdd.............",
+        ".....KKKSSSsssssd.............",
+        ".......KSsKKKKKKd.............",
+        ".......KSsKKKKWKd.............",
+        ".......KSSssssssd.............",
+        ".......KSsdsdsdsd.............",
+        "........KSssssddK.............",
+        ".........KKKKKKK..............",
+        "KKKKKKKKKsSKBBBBK..KKK........",
+        "K111222KKsKBRBBRBKsKGK........",
+        "K1g12v2KKdKBBRRBBKKKKKKKKKKKKK",
+        "K111222KKKBBBBBBBKsGGSSSSSSSSS",
+        "K333444K.KBBBBBBdKKGgKKKKKKKKK",
+        "K3r34b4K.KnnnGGnn..KGK........",
+        "K333444K.KBBBBBBb..KKK........",
+        ".K3344K..KBBBBBbb.............",
+        "..K34K...KdddddddK............",
+        "...KK...KdsK..KdsK............",
+        ".......KdsK....KdsK...........",
+        "......KnnnK....KnnnK..........",
+        "......KKKKK....KKKKK..........",
+      ],
+    }
+  },
+  pip: { size: [12, 15],
+    pal: {"0":"#F9D08A","1":"#F8C29A","2":"#F6C08F","3":"#D4A334","4":"#CD9D31","5":"#D29A46","6":"#B37F33","7":"#AB7A27","8":"#A87826","9":"#A47625","A":"#9F6B2B","B":"#8D6A2B","C":"#7B5020","D":"#744620","E":"#654526","F":"#3C2F27","G":"#322B27","H":"#322922","I":"#2F2924","J":"#2F261F","K":"#2C251F","L":"#2D241D","M":"#2A2420","N":"#2A231E"},
+    rows: [
+      "...KKJ......",
+      ".G778DD.....",
+      ".ID7D777....",
+      "GJC8LLDLM...",
+      "GCBL111M....",
+      "GKN1111M....",
+      "G..J111M.I1.",
+      "...4JKLK4FH.",
+      "..G3DJ44AKEG",
+      "..G9JL44.B0B",
+      "...LLJ4L.B0B",
+      "..I94444..EF",
+      "...NKNDN....",
+      "...AK.AA....",
+      "..IIM.IIK...",
+    ]
+  },
+  stone_golem: { size: [20, 16],
+    pal: {"0":"#2D2C31","1":"#4D5054","2":"#6B7275","3":"#A8A99D","4":"#DADACA","5":"#FFFFFF","6":"#2D2C31"},
+    rows: [
+      ".......040000.......",
+      ".....0044444200.....",
+      "....044333323330....",
+      "....044433333220....",
+      "...03333333333320...",
+      "...44356333356320...",
+      "..0433663333663220..",
+      ".003333333333333300.",
+      ".403333333333333303.",
+      "03023333333333333030",
+      "03003333333333333030",
+      "00003333333333333000",
+      ".033333333333333330.",
+      ".....3333333333.....",
+      ".....0200000220.....",
+      "....000033330000....",
+    ]
+  },
+  iron_golem: { size: [20, 16],
+    pal: {"0":"#232A37","1":"#3B4E62","2":"#587E8E","3":"#7C98A8","4":"#B9D1DB","5":"#5CF0F0","6":"#1B3A52"},
+    rows: [
+      ".......044000.......",
+      ".....0043333100.....",
+      "....044111111330....",
+      "....034433333132....",
+      "...03333333333320...",
+      "...04355333355330...",
+      "..0223563333563220..",
+      ".003333333333333300.",
+      ".003333333333333300.",
+      "03023333333333333230",
+      "02013333333333333020",
+      "00003333333333333000",
+      ".033333333333333330.",
+      ".....3333333333.....",
+      ".....0200000220.....",
+      "....000033330000....",
+    ]
+  },
+  granite_golem: { size: [20, 16],
+    pal: {"0":"#2B2A35","1":"#79626A","2":"#A38484","3":"#D09894","4":"#E6CDC6","5":"#FFFFFF","6":"#2B2A35"},
+    rows: [
+      ".......004000.......",
+      ".....0044444100.....",
+      "....044233411330....",
+      "....044433333110....",
+      "...03333333333310...",
+      "...44356333356310...",
+      "..0333663333663110..",
+      ".003333333333333300.",
+      ".403333333333333300.",
+      "03013333333333333030",
+      "03013333333333333030",
+      "00003333333333333000",
+      ".033333333333333330.",
+      ".....3333333333.....",
+      ".....0100000110.....",
+      "....000033330000....",
+    ]
+  },
+  bess: { size: [32, 34],
+    pal: {"0":"#FBBF7B","1":"#F9B779","2":"#D89157","3":"#D35C2C","4":"#8F6454","5":"#5A6357","6":"#A34C28","7":"#874D29","8":"#834B29","9":"#673628","A":"#593524","B":"#46413D","C":"#7B2F23","D":"#65281D","E":"#3C2927","F":"#43231E","G":"#322A2A","H":"#312020","I":"#311F1E","J":"#2E2525","K":"#2E1F1F","L":"#2E1E1E","M":"#2D1E1E","N":"#2D1D1D"},
+    rows: [
+      ".........DDDDDD.................",
+      ".......CDD6IKIKK................",
+      "......D66IKKCCCIK...............",
+      ".....CCCILCIIIMIIL..............",
+      ".....DDIICI66DDC33D.............",
+      "..H9HHDHI666DD0DDDD.............",
+      "...EKICCCDDDD00DDDD.............",
+      "....EKLHCCEL10H0DD..............",
+      "...ELII2200010H006..............",
+      "....C6CC0221022216..............",
+      "...C6CCDD223311136..............",
+      "...CDCCLLN1166666...............",
+      "....GMBBAA221136HH....HNKNH.....",
+      "...EH555M75522IM55K...K5278N....",
+      "..JKBB55K77555577KHK...J555HK...",
+      ".GKK5555H87LNNN7I5KK...HKL5KK...",
+      "EBB5555KKL7877877755K.ML7KMM....",
+      "GHH55KKBBL7AA8777KKBHKM8LM......",
+      "4102BBBHAAA7FFF7AA22877INK......",
+      "43HLMKKAAAFFF21FFL2IAILNLK......",
+      "EAA8HLAAAFF33321FF4NAAAA7K......",
+      "EAA8IBKLL5HI3322FFNHMIINK.......",
+      ".GKA7IMH5HKKI322FFM.GLK.21......",
+      "KHK877MKH55HI2332KM.......11....",
+      ".EAAAAGGAIKI323FFLM....GGGGGG...",
+      "GMHKLBKAAAAFF3377A7M..GG545BGG..",
+      "....EKK8AA8AFFFA77IM.GGDDDDDBGG.",
+      "....EKKK88888888887K.GG5D3DDGGG.",
+      "....GGGGKKHMLKMKGGN..GG53233BGG.",
+      "....EKGBGKH.JKGGBBNKKM22EIN7GGG.",
+      "....EMKHKK...EKKMK.H5BBBBK54BBGG",
+      "....GAAAHM...GAAHHK.GKBB55BBBBGG",
+      "....HA89AH...EAAA7LNJHBBBKGGGG..",
+      "....LIMKKK...EGGGGEHGGMKGK......",
+    ]
+  },
+  odo: { size: [31, 35],
+    pal: {"0":"#F9BE8D","1":"#B7CFD7","2":"#DEB48D","3":"#DD815E","4":"#A48E84","5":"#647482","6":"#874E2C","7":"#864D2B","8":"#844D2B","9":"#864C2A","A":"#5D514E","B":"#3A4554","C":"#613324","D":"#302A2A","E":"#232223","F":"#221F1F","G":"#202022","H":"#1F1F20","I":"#1F1E1E","J":"#1E1F21","K":"#1E1E1F","L":"#1D1E1F","M":"#1D1D1E","N":"#1D1C1D"},
+    rows: [
+      "...............KLLLKH..........",
+      "..............M511155MM........",
+      "..............KMKMILIMBH.......",
+      "..............E1B4B5BBHG.......",
+      ".............H4B4B4B5B5G.......",
+      ".............GANFMKMN5BH.......",
+      "............M4EC00CC3N55E......",
+      "............KB0N000N0H5BK......",
+      "...111......KM0300000NB5M......",
+      "..1.111.....MH0N33F003BBE......",
+      "..11111.....MMCCNECC03B5E......",
+      "..11111.....KIHN00NI3N5GBH.....",
+      "...111.....MB5I3000EN5GB5BG....",
+      "..........KG4B5ENENB5B55MGBG...",
+      "...EL....E55H4B4B5B5B5BHB55BG..",
+      ".EM00E..K55BFK4B4B4B5MLB5555D..",
+      "N0EE00IFLB5L6IFFLHMFNCKB5555BG.",
+      "I30300I8HEBG6F888887I8MBG55FFF.",
+      ".E3003I8M0I6I88787778FCBLBL333E",
+      "..DDDMCCE3F89977779978CNEFN003E",
+      ".....LEI33N8999778998HFE867I03N",
+      "........EEM897887778E000F77F3N.",
+      "..........LIC8NEI88E03N00ICLD..",
+      "..........HCIM155KF3IF003NHE...",
+      "..........GHCI5C5HCIF330IF4K...",
+      ".........E5I6CFHFLIE3NMIE44E...",
+      ".........DBE886868C03ICL5MHD...",
+      "..........H888868C88FCCL5BL....",
+      "...........KGG8888888NMMJK.....",
+      "...........DBBIIKDDKLBB5BG.....",
+      "............KFIIK..LLMFMGE.....",
+      "............M8CCM...HC86I......",
+      "..........KF6CCCH...KCCCDH.....",
+      "..........G887CEK...DC768K.....",
+      "..........EHDMD......MDHDH.....",
+    ]
+  },
+  wick: { size: [27, 33],
+    pal: {"0":"#F2C59B","1":"#F0B58B","2":"#E7A47C","3":"#C5A486","4":"#C69172","5":"#BA8164","6":"#9C806A","7":"#777365","8":"#906753","9":"#854F30","A":"#814B2B","B":"#686258","C":"#644C3F","D":"#714128","E":"#5F3C2B","F":"#563B30","G":"#543123","H":"#443B37","I":"#422A23","J":"#362C2A","K":"#352523","L":"#322221","M":"#2F201F","N":"#2D1E1E"},
+    rows: [
+      "...........LLLLLK..........",
+      ".........LK876336K.........",
+      "........JC82116365J........",
+      "........B6411111118........",
+      ".......H66611122221C.......",
+      ".......HB6621331113C.......",
+      ".......HHC715BB215BJ.......",
+      ".......C8GF883388C3C.......",
+      ".......C4888B63H8J6C.......",
+      ".......F842266762CBC.......",
+      "......NKFE42256555C...NNNNN",
+      "....LLBHIK821355548...F333J",
+      "....HB7BHIG5142225F..H3007.",
+      "...HB777HEKC94112H...H006..",
+      "...C77BBHEKBC9FFFHJ.K3066C.",
+      "..H777BHCEEJKHJGKBBHN0394E.",
+      ".JBBJBJHGAAADAAAKBCC30681C.",
+      ".JB7BJNLLLDAAAAEKCB70035D..",
+      "NJB77JA98CGAAAAK.JCCHJKK...",
+      "LGH77J9948GAAAEK..NNNNN....",
+      "KGHHKKA948GGMKLGK..........",
+      "KDG811E958NIAGNGDN.........",
+      "KDG6116E59GEGDELGN.........",
+      ".LL921MKIKGAAAAKGN.........",
+      "...IIINKGGAEAAAAK..........",
+      "...NHHHIEDAAAAAAM..........",
+      "...NMMMIGDAAAGMLM..........",
+      "....NJJNNNNNNKJM...........",
+      "....NHHHJ...MJHL...........",
+      "....NGLLJ...KGGLL..........",
+      "...MGEDGK...KEDADL.........",
+      "...NGAAAG...NMLLLN.........",
+      "....LLLLL..................",
+    ]
+  },
+  cinderhoard: { size: [85, 52],
+    pal: {"0":"#EFDFA8","1":"#F1C857","2":"#EDB23D","3":"#DD8F22","4":"#DB7222","5":"#B46D26","6":"#D24A21","7":"#CD3E1E","8":"#C7391D","9":"#A1591B","A":"#AA421C","B":"#79431F","C":"#A4281B","D":"#89201A","E":"#752722","F":"#602723","G":"#6F1D1A","H":"#422224","I":"#302527","J":"#2D1A1A","K":"#1D181B","L":"#221316","M":"#1A1316","N":"#161317"},
+    rows: [
+      "...................K.........I.......................................................",
+      "..................IK.........K0......................................................",
+      "..................IK........IK0......................................................",
+      "..................5M.......J5B0............KKNN.....KLMMMMKK.........................",
+      ".................5B0..K..NK5BM...........KMNNN..KLKKC44MM6CDKKM......................",
+      "................5BK..AM.K9BBM.........K.NHN1MNM467CLMNNNNNNNM878KL...................",
+      "...............I1LNNAJMB15BN.KKK.....IKNHNNEKM46LNNNNNHHHHHHHNMMLJ8M.................",
+      "...............IBBKMFH515BMMKHKM....IHKHNN488CLNNNNHHHHHHHHHHHHHHMNL8M...............",
+      "...............IMM6FMN15HMDDMMN.....IHHNNND88DMMMCDAAMHHHHHHHHFHHHHHM8L..............",
+      ".............I0I7JDCJ4JBKNDLDGMKKE..IHHHHNN6DDDNNNNNM8LMLEEEEEEEEEHHNNMI.............",
+      ".............IK7JJ6C778DND6LDDDMHMN.KNHMNNN6DNMDNHHHHHMM8LMEEEEEEEL...NLI............",
+      ".............IL6J77D888JM4LDD8DDK.....IHMNNNDNNMDNHHHHHHMM8MEEEEL....................",
+      ".............L8C6747AGDDJMHLD88DDMN....IMNNN7DNNMDHHHEEEHHHGLEEE.....................",
+      "............I677847LLD8CLJFJLD7DDLHL...KHNNNMDNHHNDHHEFEEEHHMDFN.....................",
+      ".............HGC47J5JD7CDGGLMD87DDNNN...HMNNMDMHHHMDHFEEEEEEHMMN...........LI.LMN....",
+      ".......0.....HLGHMK0I677DNMKGD88CDM.....KHNNL7NHHHHMNHEEEEEFKKKE..........LK0KEMK....",
+      ".............IKCGDDF6L88DLNM9DD8DDMK....IHNNH8DHHEEHMHEEEK.....KN......MKMELLEHEL....",
+      ".............L68D7778L8CDLNL9D8CCDKE....HKNNM7DHHHFEHLFEI.......I......EN87DDMEFDD...",
+      ".......00...IA77777CM8CDLNBB4DC6CDLHM..KHNNNMLDNHEEEHNFN..............MK68GKIHHNHHE..",
+      "......000.IM6GD777CM78DK6NB59D8D8DMKK..IHNNN6CDMHEEEEHMK..............NLDE....KI.KKI.",
+      "......000.IG6JLC7LN8JKNKKMB43D77DMN....HNNN4CGMHEEEMNKNN..NN.........NKDDK.........I.",
+      ".......000IG776CJK7J....I9442DCDDLH...KHNM48GNHHEFMHN..NMFHK.........NJ8GK...........",
+      "...........H67KKKJC.....J99528D8DMFN.IHNM46MNHHFNFHHNNLFHHN..........NL8DK...........",
+      "............JKILL7J....I3222C88DD.IK.MNN48MNNHHNMDGDDDDLMLNNKMNN.....NDL8D...........",
+      ".......990....ID7KK...I5955378DDMM.KHNND7DNNHHMDDDDCD8DD7DGMHHK.......MJ8DD..........",
+      "......50120....KD0....I2121C78DDNKINNM88DLNHMMDD7D887787D8DDDMNMM.....MEL8DDL........",
+      ".....N030290....K....934423778DDMNNNG77DDNNNEDD7883HHHH77888DDLEHN.....KELCCDIM......",
+      "....IK0MJ49BN0......I21111D888DDFNLL777DLNMDC773H3HFEEF3884C8DDGHN......MDDJ88DI.....",
+      "...IHJNI3B12HK.....I321221C6788DGGDC87DLNDDC73F91H3A330H77D888DDDNM......KGGJ88DI....",
+      "...IEJHN2KI1JN0....I25443C66788DC7D88DDNMD3F8H4E0FDF30A38DGD7888DDHHK......GGF88DJ...",
+      "....JJCJNMKHGJ0....211212C77C78CCC888DDD44GAFHEB2GFEE44FDM77778D8DMN........GMJ6CD...",
+      ".....MDJ6JBJJ0....N921222CCC7888C78CCC88F1DBF3F0EEHHEGGGL847477888DNNN......LML88DI..",
+      ".....IGJ8MDGJ0...IM232229D77887677888687FAB0GFF11GF6FFDDL4477777D8DDHH.......GF78DK..",
+      "......KGD88DD0...GL2255222D8CC7478DD7D68FG0B2FFFGGDGG3FM84747787D88DGN.M....NGL78DI..",
+      "........NKDDD8NIJDL3222222D877444C7HD8878F1B2HC6GG33939L44477DC8DD8DDGLFI.INHMC7CDK..",
+      "..........KDD88LCDM9222292DCD84477CDGD888FGGGGG33555559M7477888DDDD8DDDMNNNKL8888DG..",
+      "...........GDDCCDGNM555522CDD877C7DDLDDDDFH4D393555E5BBM8C7D88DDGDDDDDDDLLDJ7888DDI..",
+      "...........IDDDDDGNM5222223DDJD77777CNDDGDD93345FNMNNNNMDD8D88DNNMDDD888D888888DDGI..",
+      ".........00IKDDDGFNNB4333334JLMD76778MJH533B555MNNNNNNNNNDDDDDDNBBFDDDDDD888D8DDG9...",
+      "........5994HGGDFMKBJB9453555BBMED877DL5555959LJBJ599NNNNNGDDDDDNBB5GDDDDDDDDDGE5H...",
+      ".....00533994HLNNBBBBMN5555555BBNJF77CMMB55BNNBBB9959F99LKNNLHDDDNB9B5G213DDDGG9I....",
+      "....599992229BB9B55BLBNN59B999BL8647DDGNBNNNBBBBBB2BB999BNLLDHDDDNLB599223BFF5JM.....",
+      "...0522552219534592B4BBJMNNNNNJ6477DDDJNNLBBBB3432B3B95LDJE8D8DGGBBB0222492B9JB999...",
+      "..59999999991299B222BB9BJJJNJJ7788DDGGMBB9B233B11BB29MLNNMGL8DLLBB53B45B9223BB9B5590.",
+      "0299291229932993950BB3JJ8JJ87878DGGGJBBB9991299BB9294MJNBKGKKMB3459999B33955B33B99990",
+      "5223993295329222399B32JMDJ6DJ78DLLLB9439222299999329934MNLKHNL93329222B29BBB99B933459",
+      "559921999359912293339MHKKMGLC8GMB999994953992B222BB12233I3NH922999B94BB999B333B553B95",
+      "...0595599222399599922I5IKINHGJI9992222939B933935990129222121199299999999559599995...",
+      ".........554490.9222900IK00KKI00900511999222939995399950990099912229991225.595.......",
+      "..........599...55499...H..IF.01229.555.9102990999900.91229...95399...9950...........",
+      ".................555..........51220.....5599....00....59359....555...................",
+      "..............................5559......................99...........................",
+    ]
+  },
+};
+/*@CHAR_SPRITES:END*/
+
+/* ============================== ART SYSTEM ========================================= */
+// At boot every map is painted once into an offscreen canvas; the game blits those thereafter.
+const ART = {};                       // name -> { c: canvas, f: flipped canvas (face left), w, h }
+const W = 320, H = 180;               // internal resolution: never changes
+
+function mk(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
+function norm(rows) {                 // pad every row to the same width
+  const w = Math.max.apply(null, rows.map(r => r.length));
+  return rows.map(r => r + '.'.repeat(w - r.length));
+}
+function bake(rows, colors) {         // ASCII rows -> canvas
+  rows = norm(rows);
+  const c = mk(rows[0].length, rows.length), x = c.getContext('2d');
+  for (let j = 0; j < rows.length; j++)
+    for (let i = 0; i < rows[j].length; i++) {
+      const col = colors[rows[j][i]];
+      if (rows[j][i] !== '.' && col) { x.fillStyle = col; x.fillRect(i, j, 1, 1); }
+    }
+  return c;
+}
+function flip(c) {                    // left-facing twin, made once at boot, never per frame
+  const f = mk(c.width, c.height), x = f.getContext('2d');
+  x.translate(c.width, 0); x.scale(-1, 1); x.drawImage(c, 0, 0);
+  return f;
+}
+function register(name, c) { ART[name] = { c: c, f: flip(c), w: c.width, h: c.height }; }
+function remap(rows, map) { return rows.map(r => r.split('').map(ch => map[ch] || ch).join('')); }
+
+function bakeAll() {
+  // world sprites
+  for (const n in WORLD_SPRITES) register(n, bake(WORLD_SPRITES[n], PALETTE));
+  register('coin3', flip(ART.coin1.c));                           // 4-frame spin: full, 3/4, edge, 3/4 mirrored
+  // badge tinctures: [upper, lower]; the lit three match the mockup, 'dim' is an unearned slot
+  const T = { blue: PALETTE.B, red: PALETTE.R, gold: PALETTE.G, dim: '#262E48' };
+  const mixes = { b1: ['blue', 'red'], b2: ['red', 'gold'], b3: ['gold', 'blue'], bdim: ['dim', 'dim'] };
+  for (const n in mixes) {
+    const cols = Object.assign({}, PALETTE, { A: T[mixes[n][0]], C: T[mixes[n][1]] });
+    if (n === 'bdim') { cols.G = '#3A3560'; cols.g = '#2A2648'; }
+    register(n, bake(WORLD_SPRITES.badge, cols));
+  }
+  // approved characters
+  for (const n in CHAR_SPRITES) {
+    const s = CHAR_SPRITES[n];
+    register(n, bake(s.rows, s.pal));
+    if (s.frames) for (const f in s.frames) register(n + '.' + f, bake(s.frames[f], s.pal));
+  }
+  // golem hit frames: squashed by 1 px (a body row removed), outline tinted red
+  ['stone_golem', 'iron_golem', 'granite_golem'].forEach(function (n) {
+    const s = CHAR_SPRITES[n]; if (!s) return;
+    const rows = s.rows.slice(); rows.splice(8, 1);
+    const pal = Object.assign({}, s.pal); pal['0'] = PALETTE.R;
+    register(n + '.hit', bake(rows, pal));
+  });
+  bakeScenery();
+}
+
+/* ---- scenery composed at boot (procedural, from the terrain palette) ---- */
+function brickCourse(ctx, x0, y0, w, h, bw, bh, base, hi, mortar, rowShift) {
+  // fills a w x h area with bricks of bw x bh, alternate rows offset by half a brick
+  for (let r = 0, y = 0; y < h; r++, y += bh) {
+    const off = (r % 2) * (bw >> 1);
+    for (let bx = -off; bx < w; bx += bw) {
+      ctx.fillStyle = base;   ctx.fillRect(x0 + bx, y0 + y, bw, bh);
+      ctx.fillStyle = hi;     ctx.fillRect(x0 + bx, y0 + y, bw - 1, 1);
+      ctx.fillStyle = mortar; ctx.fillRect(x0 + bx, y0 + y + bh - 1, bw, 1);
+      ctx.fillStyle = mortar; ctx.fillRect(x0 + bx + bw - 1, y0 + y, 1, bh);
+    }
+  }
+}
+function insideArch(x, y, w) {        // pixel centre test: rectangle with a semicircular top of diameter w
+  const r = w / 2, dx = x + 0.5 - r, dy = y + 0.5 - r;
+  return x >= 0 && x < w && (y >= r ? true : dx * dx + dy * dy <= r * r);
+}
+function inEllipse(x, y, cx, cy, rx, ry) { const dx = (x + 0.5 - cx) / rx, dy = (y + 0.5 - cy) / ry; return dx * dx + dy * dy <= 1; }
+
+function bakeScenery() {
+  let c, x;
+  // wall: 16 x 8 brick courses between the HUD and the ground (y 24 .. 141)
+  c = mk(W, 118); x = c.getContext('2d');
+  brickCourse(x, 0, 0, W, 118, 16, 8, PALETTE.a, PALETTE.f, PALETTE.c);
+  register('wall', c);
+  // ground: grass cap (bright top line over green) on 20 x 10 earth bricks
+  c = mk(W, 38); x = c.getContext('2d');
+  x.fillStyle = PALETTE.p; x.fillRect(0, 0, W, 7);
+  x.fillStyle = PALETTE.P; x.fillRect(0, 0, W, 1);
+  brickCourse(x, 0, 7, W, 31, 20, 10, PALETTE.e, PALETTE.j, PALETTE.q);
+  register('ground', c);
+  // HUD bar with its two rule lines
+  c = mk(W, 24); x = c.getContext('2d');
+  x.fillStyle = PALETTE.H; x.fillRect(0, 0, W, 22);
+  x.fillStyle = HUD_RULE[0]; x.fillRect(0, 22, W, 1);
+  x.fillStyle = HUD_RULE[1]; x.fillRect(0, 23, W, 1);
+  register('hudbar', c);
+  // arched window, 39 x 66: stone frame, sky, one cloud, two hills, and a wider sill
+  const WW = 39, WH = 66, FR = 4;
+  c = mk(WW + 6, WH); x = c.getContext('2d');
+  for (let j = 0; j < WH; j++) for (let i = 0; i < WW; i++) {
+    if (!insideArch(i, j, WW)) continue;
+    let col = PALETTE.z;
+    if (j >= FR && insideArch(i - FR, j - FR, WW - 2 * FR)) {
+      col = PALETTE.k;
+      if (inEllipse(i, j, 18, 24, 9, 3) || inEllipse(i, j, 14, 27, 7, 3) || inEllipse(i, j, 24, 28, 8, 3)) col = PALETTE.W;
+      if (inEllipse(i, j, 12, 64, 14, 14)) col = PALETTE.u;
+      if (inEllipse(i, j, 28, 66, 13, 14)) col = PALETTE.v;
+    }
+    x.fillStyle = col; x.fillRect(i + 3, j, 1, 1);
+  }
+  x.fillStyle = '#3C4664'; x.fillRect(0, WH - 4, WW + 6, 4);
+  x.fillStyle = '#566686'; x.fillRect(0, WH - 4, WW + 6, 1);
+  register('window', c);
+  // hanging banner, 19 x 56: gold rod, red cloth with a shaded edge, gold buckle, swallowtail point
+  c = mk(19, 56); x = c.getContext('2d');
+  x.fillStyle = PALETTE.g; x.fillRect(0, 0, 19, 3);
+  x.fillStyle = PALETTE.G; x.fillRect(0, 0, 19, 1);
+  for (let j = 3; j < 56; j++) {
+    const cut = j < 50 ? 0 : (j - 49);          // narrows to a point over the last 6 rows
+    const l = 1 + cut, rr = 18 - cut;
+    for (let i = l; i < rr; i++) { x.fillStyle = (i - l < 2) ? PALETTE.r : PALETTE.R; x.fillRect(i, j, 1, 1); }
+  }
+  x.fillStyle = PALETTE.K; x.fillRect(3, 16, 13, 10);
+  x.fillStyle = PALETTE.G; x.fillRect(4, 17, 11, 8);
+  x.fillStyle = PALETTE.g; x.fillRect(4, 23, 11, 2);
+  register('banner', c);
+  // portcullis in a recessed arch, 85 x 118
+  c = mk(85, 118); x = c.getContext('2d');
+  x.fillStyle = '#343E5C'; x.fillRect(0, 0, 85, 118);              // pillars
+  x.fillStyle = '#181C2E'; x.fillRect(12, 0, 62, 118);             // dark opening
+  for (let b = 0; b < 8; b++) {                                    // vertical bars
+    x.fillStyle = '#606C8C'; x.fillRect(12 + b * 8, 0, 4, 118);
+    x.fillStyle = '#929EBE'; x.fillRect(12 + b * 8, 0, 1, 118);
+  }
+  [20, 44, 68, 88, 108].forEach(function (y) {                     // cross rails
+    x.fillStyle = '#606C8C'; x.fillRect(12, y, 62, 4);
+    x.fillStyle = '#929EBE'; x.fillRect(12, y, 62, 1);
+    x.fillStyle = '#343E5C'; x.fillRect(12, y + 3, 62, 1);
+  });
+  register('gate', c);
+  // torch holder (cup and stick), 9 x 18; the flame is drawn above it by the animation
+  c = mk(9, 18); x = c.getContext('2d');
+  x.fillStyle = PALETTE.K; x.fillRect(0, 0, 9, 3); x.fillRect(2, 3, 5, 1);
+  x.fillStyle = PALETTE.G; x.fillRect(1, 0, 7, 2); x.fillStyle = PALETTE.g; x.fillRect(1, 2, 7, 1);
+  x.fillStyle = PALETTE.K; x.fillRect(2, 3, 5, 15);
+  x.fillStyle = PALETTE.e; x.fillRect(3, 3, 3, 15); x.fillStyle = PALETTE.q; x.fillRect(5, 3, 1, 15);
+  register('torch', c);
+}
+
+/* ---- drawing wrapper: everything goes through g ---- */
+const cv = document.getElementById('screen');
+const ctx = cv.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+const g = {
+  sprite(name, x, y, flipped) { const a = ART[name]; if (a) ctx.drawImage(flipped ? a.f : a.c, x | 0, y | 0); },
+  rect(x, y, w, h, col) { ctx.fillStyle = col; ctx.fillRect(x | 0, y | 0, w, h); },
+  tile(name, x, y, w, h) {            // repeat a baked sprite across a w x h area
+    const a = ART[name]; if (!a) return;
+    ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+    for (let j = y; j < y + h; j += a.h) for (let i = x; i < x + w; i += a.w) ctx.drawImage(a.c, i, j);
+    ctx.restore();
+  },
+  text(str, x, y, col, scale) {       // digits only, 3 x 5 glyphs, 1 px gap
+    scale = scale || 1; ctx.fillStyle = col || PALETTE.K; str = String(str);
+    for (let n = 0; n < str.length; n++, x += 4 * scale) {
+      const d = DIGITS[str.charCodeAt(n) - 48]; if (!d) continue;
+      for (let j = 0; j < 5; j++) for (let i = 0; i < 3; i++)
+        if (d[j * 3 + i] === '1') ctx.fillRect(x + i * scale, y + j * scale, scale, scale);
+    }
+  },
+  textWidth(str, scale) { return (String(str).length * 4 - 1) * (scale || 1); },
+};
+
+/* ---- HUD pieces drawn by code ---- */
+function drawRune(x, y, value, lit) {            // strike-rune face, 16 x 14, 2x digits so it reads at a glance
+  const edge = lit ? PALETTE.G : PALETTE.d, face = lit ? PALETTE.S : PALETTE.M, ink = lit ? PALETTE.K : PALETTE.d;
+  g.rect(x, y, 16, 14, PALETTE.K);
+  g.rect(x + 1, y + 1, 14, 12, edge);
+  g.rect(x + 2, y + 2, 12, 10, face);
+  if (!lit) g.rect(x + 2, y + 2, 12, 10, PALETTE.m);
+  const sc = String(value).length > 1 ? 1 : 2;                 // two-digit runes (rung 7 up) drop to 1x so they fit
+  const w = g.textWidth(value, sc);
+  g.text(value, x + ((16 - w) >> 1), y + (sc === 2 ? 2 : 5), lit ? ink : PALETTE.M, sc);
+}
+function drawPlate(x, y, value) {                // 13 x 7 armour plate over the golem's belly
+  g.rect(x, y, 13, 7, PALETTE.K);
+  g.rect(x + 1, y + 1, 11, 5, PALETTE.W);
+  g.text(value, x + 1 + ((11 - g.textWidth(value)) >> 1), y + 1, PALETTE.K);
+}
+
+/* ============================== ENGINE: LOOP, INPUT, SCALING ======================= */
+const params = new URLSearchParams(location.search);
+const DEBUG = params.get('debug') === '1';
+const FREEZE = DEBUG && params.get('freeze') === '1';   // debug only: stop animation clocks for screenshots
+const VIEW = DEBUG ? (params.get('view') || 'scene') : 'scene';
+
+const state = { scale: 1, frame: 0, t: 0, tap: null, fps: 0, running: true, scene: VIEW };
+
+function resize() {
+  // integer scale only; leftover space is letterboxed by the body background
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const s = Math.max(1, Math.floor(Math.min(vw / W, vh / H)));
+  state.scale = s;
+  cv.style.width = (W * s) + 'px'; cv.style.height = (H * s) + 'px';
+  cv.style.left = Math.floor((vw - W * s) / 2) + 'px'; cv.style.top = Math.floor((vh - H * s) / 2) + 'px';
+}
+window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', resize);
+
+// Input: pointerdown + pointerup on the canvas, divided by the scale into internal pixels.
+// A tap is a down and up within 8 internal pixels. No drag, no gesture, no double-tap.
+const pointer = { down: false, x: 0, y: 0 };
+function toInternal(ev) {
+  const r = cv.getBoundingClientRect();
+  return { x: (ev.clientX - r.left) / state.scale, y: (ev.clientY - r.top) / state.scale };
+}
+cv.addEventListener('pointerdown', function (ev) {
+  ev.preventDefault(); const p = toInternal(ev); pointer.down = true; pointer.x = p.x; pointer.y = p.y;
+}, { passive: false });
+cv.addEventListener('pointerup', function (ev) {
+  ev.preventDefault(); if (!pointer.down) return; pointer.down = false;
+  const p = toInternal(ev);
+  if (Math.abs(p.x - pointer.x) <= 8 && Math.abs(p.y - pointer.y) <= 8) onTap(p.x, p.y);
+}, { passive: false });
+cv.addEventListener('pointercancel', function () { pointer.down = false; });
+document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+function onTap(x, y) { state.tap = { x: x, y: y, at: state.frame }; }   // M0: just recorded; rooms take over from M2
+
+// Fixed-step loop: logic at 60 Hz, one draw per animation frame, dt clamped to 100 ms.
+const STEP = 1000 / 60;
+let last = 0, acc = 0, fpsN = 0, fpsT = 0;
+function update() { state.frame++; if (!FREEZE) state.t++; }
+function loop(now) {
+  if (!state.running) return;
+  if (!last) last = now;
+  let dt = now - last; last = now;
+  if (dt > 100) dt = 100;
+  acc += dt; while (acc >= STEP) { update(); acc -= STEP; }
+  fpsN++; fpsT += dt; if (fpsT >= 500) { state.fps = Math.round(fpsN * 1000 / fpsT); fpsN = 0; fpsT = 0; }
+  draw();
+  requestAnimationFrame(loop);
+}
+document.addEventListener('visibilitychange', function () {
+  if (document.hidden) { state.running = false; }
+  else if (!state.running) { state.running = true; last = 0; acc = 0; requestAnimationFrame(loop); }
+});
+
+/* ============================== SCENES ============================================= */
+// animation clocks (spec timing), in 60 Hz ticks
+const framesAt = (fps, offset) => Math.floor((state.t + (offset || 0)) * fps / 60);
+
+const Scenes = {
+  // The mockup screen, static: HUD, wall, windows, gate, banner, torches, coins, platform, knight, golem 13.
+  combatStatic: {
+    id: 'combat-static', standard: '1.OA.C.6', rung: 3, repr: 'mixed',
+    draw() {
+      g.rect(0, 0, W, H, PALETTE.K);
+      g.sprite('wall', 0, 24); g.sprite('ground', 0, 142);
+      // gate and banner sit behind the actors
+      g.sprite('gate', 119, 24);
+      g.sprite('banner', 94, 26);
+      g.sprite('window', 19, 32); g.sprite('window', 251, 32);
+      // torches (flames flicker at 6 fps, offset per torch)
+      [[11, 46, 0], [301, 46, 5]].forEach(function (t) {
+        g.sprite('torch', t[0], t[1] + 14);
+        g.sprite(framesAt(6, t[2]) % 2 ? 'flame1' : 'flame0', t[0], t[1] + 3);
+      });
+      // coins spin at 10 fps, a little out of step with each other
+      [[88, 86, 0], [104, 83, 1], [120, 86, 2]].forEach(function (c) {
+        const f = framesAt(10, c[2]) % 4; g.sprite('coin' + f, c[0], c[1]);
+      });
+      // stone platform, two blocks
+      g.sprite('stone_block', 86, 104); g.sprite('stone_block', 102, 104);
+      // knight: strike frame, feet on the grass (y 142); golem 13 with its runtime plate
+      g.sprite('knight.strike', 55, 115);
+      g.sprite('stone_golem', 228, 126);
+      drawPlate(231, 133, 13);
+      this.hud();
+    },
+    hud() {
+      g.sprite('hudbar', 0, 0);
+      [7, 16, 25].forEach(function (x) { g.sprite('heart_full', x, 7); });
+      ['b1', 'b2', 'b3', 'bdim', 'bdim'].forEach(function (n, i) { g.sprite(n, 43 + i * 16, 3); });
+      drawRune(247, 4, 7, true); drawRune(271, 4, 6, true); drawRune(296, 4, 9, false);
+    },
+  },
+
+  // Debug-only sprite sheet: every approved character and every frame at native size.
+  sheet: {
+    id: 'sprite-sheet', standard: '-', rung: 0, repr: '-',
+    draw() {
+      g.rect(0, 0, W, H, '#1E1A3A');
+      g.rect(0, 0, W, 1, '#3A3560');
+      // row 1: knight (idle, idle bob, walk, strike, left-facing twin), Pip, and the three golems with a hit frame
+      const r1 = 6;
+      g.sprite('knight', 6, r1); g.sprite('knight.idle2', 34, r1); g.sprite('knight.walk', 62, r1);
+      g.sprite('knight.strike', 92, r1); g.sprite('knight', 128, r1, true);
+      g.sprite('pip', 160, r1 + 12);
+      g.sprite('stone_golem', 180, r1 + 11);       drawPlate(183, r1 + 18, 13);
+      g.sprite('stone_golem.hit', 204, r1 + 12);
+      g.sprite('iron_golem', 228, r1 + 11);        drawPlate(231, r1 + 18, 99);
+      g.sprite('granite_golem', 252, r1 + 11);     drawPlate(255, r1 + 18, 346);
+      // row 1b: HUD parts and animation frames
+      const r2 = 44;
+      g.sprite('heart_full', 6, r2 + 4); g.sprite('heart_empty', 15, r2 + 4);
+      ['b1', 'b2', 'b3', 'bdim'].forEach(function (n, i) { g.sprite(n, 28 + i * 16, r2); });
+      for (let i = 0; i < 4; i++) g.sprite('coin' + i, 100 + i * 10, r2 + 3);
+      g.sprite('flame0', 148, r2 + 2); g.sprite('flame1', 160, r2 + 2);
+      drawRune(180, r2 - 1, 7, true); drawRune(198, r2 - 1, 12, true); drawRune(216, r2 - 1, 9, false);
+      g.text('0123456789', 240, r2 + 4, PALETTE.S);
+      // row 2: the room figures and the dragon
+      const r3 = 72;
+      g.sprite('wick', 6, r3 + 14); g.sprite('bess', 40, r3 + 13); g.sprite('odo', 78, r3 + 12);
+      g.sprite('cinderhoard', 118, r3 + 8);
+    },
+  },
+};
+Scenes.sheet.hud = null;
+
+/* ============================== DEBUG OVERLAY ====================================== */
+function drawDebug(scene) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.7)'; ctx.fillRect(0, H - 9, W, 9);
+  ctx.fillStyle = '#9CEE88'; ctx.font = '7px monospace'; ctx.textBaseline = 'top';
+  const tap = state.tap ? ' tap ' + state.tap.x.toFixed(0) + ',' + state.tap.y.toFixed(0) : '';
+  ctx.fillText(scene.id + ' | ' + scene.standard + ' | rung ' + scene.rung + ' | ' + scene.repr +
+               ' | x' + state.scale + ' | ' + state.fps + 'fps' + tap, 2, H - 8);
+  if (state.tap) { ctx.fillStyle = '#FF8E28'; ctx.fillRect(state.tap.x - 3, state.tap.y, 7, 1); ctx.fillRect(state.tap.x, state.tap.y - 3, 1, 7); }
+  ctx.restore();
+}
+
+function draw() {
+  const scene = state.scene === 'sheet' ? Scenes.sheet : Scenes.combatStatic;
+  scene.draw();
+  if (DEBUG) drawDebug(scene);
+}
+
+/* ============================== BOOT =============================================== */
+function boot() {
+  bakeAll();
+  resize();
+  if (DEBUG) window.KK = { state: state, ART: ART, scenes: Scenes, draw: draw, resize: resize };
+  requestAnimationFrame(loop);
+}
+boot();
+</script>
+</body>
+</html>

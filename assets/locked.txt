@@ -1,0 +1,4 @@
+knight
+stone_golem
+iron_golem
+granite_golem
