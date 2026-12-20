@@ -1621,7 +1621,825 @@ const ROOM_DEFS = [
   { id: 'ledger',  floor: 2, slot: 3, icon: 'bars' },    { id: 'dragon',  floor: 3, slot: 0, icon: 'flame' },
 ];
 const FLOOR_NEED = [0, 2, 5, 8], FLOOR_COUNT = [3, 3, 4, 1], FLOOR_TOP = [141, 102, 63, 24];   // top y of each 39-px floor band
-const ROOM_MODULES = { combat: Combat };            // rooms with a module; the rest stay as planked doors until M5/M6
+/* ============================== THE OTHER ROOMS (M5) =============================== */
+// Nine more rooms on one small kit. Each room is { id, code, make(rung) -> task, buttons() -> [{id,x,y,w,h}],
+// press(id), hint() -> id (debug/tests only), scene() } and the kit supplies the loop around it: three or fewer tasks,
+// hearts where a wrong move can cost one, one-rung-lower restart, the clear arrow, the exit door and the engine report.
+// Hit boxes are enlarged to 22 x 22 internal px (44 CSS px at the minimum scale 2) no matter how small they are drawn.
+const MIN_HIT = 22;
+const hitIn = (x, y, b) => { const w = Math.max(b.w, MIN_HIT), h = Math.max(b.h, MIN_HIT); return Math.abs(x - (b.x + b.w / 2)) <= w / 2 && Math.abs(y - (b.y + b.h / 2)) <= h / 2; };
+const clampN = (v, a, b) => Math.max(a, Math.min(b, v));
+const panel = (x, y, w, h, col) => { g.rect(x, y, w, h, PALETTE.K); g.rect(x + 1, y + 1, w - 2, h - 2, col); };
+const pick = (r, a) => a[Math.floor(r() * a.length)];
+
+function dots(n, x, y, perRow, col, pitch, sz) {        // n blocks in rows, the picture of a quantity
+  pitch = pitch || 4; sz = sz || 3;
+  for (let i = 0; i < n; i++) g.rect(x + (i % perRow) * pitch, y + ((i / perRow) | 0) * pitch, sz, sz, col);
+}
+function plus(x, y, col) { g.rect(x, y + 2, 5, 1, col); g.rect(x + 2, y, 1, 5, col); }
+function minus(x, y, col) { g.rect(x, y + 2, 5, 1, col); }
+function numC(v, cx, y, col, sc) { sc = sc || 1; g.text(v, Math.round(cx - g.textWidth(v, sc) / 2), y, col, sc); }
+// a quantity v (< 100) by representation: tens as bars, ones as blocks; numerals added or alone by rung. Returns its pixel width.
+function qty(v, x, y, repr, col, opt) {
+  opt = opt || {}; col = col || PALETTE.S; const tens = Math.floor(v / 10), ones = v % 10;
+  let w = 0;
+  if (repr !== 'symbolic' && v < 100) {
+    for (let i = 0; i < tens; i++) { g.rect(x + i * 5, y, 4, 12, PALETTE.K); g.rect(x + i * 5 + 1, y + 1, 2, 10, PALETTE.G); g.rect(x + i * 5 + 1, y + 1, 1, 10, PALETTE.Y); }
+    w = tens * 5; const ox = x + w + (tens ? 2 : 0);
+    for (let i = 0; i < ones; i++) { g.rect(ox + (i % 5) * 4, y + 9 - ((i / 5) | 0) * 4 + (ones > 5 ? 0 : 0), 3, 3, col); }
+    w += (tens ? 2 : 0) + Math.min(ones, 5) * 4;
+    if (repr === 'mixed' && !opt.noNum) numC(v, x + w / 2, y + 14, PALETTE.W, 1);
+  } else if (!opt.noNum) { const sc = opt.sc || (v > 99 ? 1 : 2); w = g.textWidth(v, sc); g.text(v, x, y + 2, PALETTE.W, sc); }
+  return w;
+}
+// plain pixel line (Bresenham) with square pen, so rotation never blurs
+function pline(x0, y0, x1, y1, col, t) {
+  x0 = Math.round(x0); y0 = Math.round(y0); x1 = Math.round(x1); y1 = Math.round(y1); t = t || 1;
+  const dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1; let e = dx + dy;
+  for (;;) { g.rect(x0, y0, t, t, col); if (x0 === x1 && y0 === y1) break; const e2 = 2 * e; if (e2 >= dy) { e += dy; x0 += sx; } if (e2 <= dx) { e += dx; y0 += sy; } }
+}
+function fillPoly(pts, col) {                              // scanline fill, whole pixels only
+  let y0 = 1e9, y1 = -1e9; pts.forEach(p => { y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); });
+  for (let y = Math.floor(y0); y <= Math.ceil(y1); y++) {
+    const xs = []; for (let i = 0; i < pts.length; i++) {
+      const a = pts[i], b = pts[(i + 1) % pts.length]; if ((a[1] <= y + 0.5 && b[1] > y + 0.5) || (b[1] <= y + 0.5 && a[1] > y + 0.5)) xs.push(a[0] + (y + 0.5 - a[1]) / (b[1] - a[1]) * (b[0] - a[0]));
+    }
+    xs.sort((p, q) => p - q); for (let k = 0; k + 1 < xs.length; k += 2) g.rect(Math.round(xs[k]), y, Math.max(1, Math.round(xs[k + 1]) - Math.round(xs[k])), 1, col);
+  }
+}
+function polyPts(n, cx, cy, r, rot) { const o = []; for (let i = 0; i < n; i++) { const a = rot + i * 2 * Math.PI / n; o.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]); } return o; }
+function shapePts(kind, cx, cy, s) {                       // s = half-size in px
+  switch (kind) {
+    case 'tri': return [[cx, cy - s], [cx + s, cy + s * 0.8], [cx - s, cy + s * 0.8]];
+    case 'sq': return [[cx - s * 0.85, cy - s * 0.85], [cx + s * 0.85, cy - s * 0.85], [cx + s * 0.85, cy + s * 0.85], [cx - s * 0.85, cy + s * 0.85]];
+    case 'rect': return [[cx - s, cy - s * 0.55], [cx + s, cy - s * 0.55], [cx + s, cy + s * 0.55], [cx - s, cy + s * 0.55]];
+    case 'pent': return polyPts(5, cx, cy + 1, s, -Math.PI / 2);
+    case 'hex': return polyPts(6, cx, cy, s, 0);
+    case 'circ': return polyPts(16, cx, cy, s, 0);
+  }
+  return [];
+}
+function drawShape(kind, cx, cy, s, col) {
+  const big = shapePts(kind, cx, cy, s + 1.5); fillPoly(big, PALETTE.K); fillPoly(shapePts(kind, cx, cy, s), col);
+}
+const SIDES = { tri: 3, sq: 4, rect: 4, pent: 5, hex: 6 };
+
+/* ---- the kit ---- */
+const RoomBase = {
+  taskCount: 2, hasHearts: true, perTask: 0, maxRung: 8,
+  fixed: false,
+  get repr() { return this.reprS; },
+  begin() {
+    this.base = this.recordRung = Skills.rungOf(this.code); this.reprS = Skills.reprOf(this.code);
+    this.hadReset = false; this.stretchUsed = false; this.events = null;
+    const sp = DEBUG && params.get('seed'); this.rng = makeRng(sp ? (+sp + this.id.length * 7919) : (Math.random() * 4294967296) >>> 0);
+    this.resetRoom();
+  },
+  resetRoom() { this.hearts = 3; this.ti = 0; this.heartShake = 0; this.fade = 0; this.fx = []; this.taskLog = []; this.successes = 0; this.nextTask(); },
+  nextTask() {
+    const pk = Skills.pickRung(this.code, this.ti, this.stretchUsed, this.rng, this.base); if (pk.stretch) this.stretchUsed = true;
+    this.rung = clampN(pk.rung, 1, this.maxRung); this.tk = this.make(this.rung); this.tk.rung = this.rung; this.tk.miss = 0; this.phase = 'play'; this.pt = 0;
+  },
+  miss(heart) {
+    this.tk.miss++; this.fx.push({ k: 'miss', t: 0 });
+    if (heart && this.hasHearts && this.hearts > 0) { this.hearts--; this.heartShake = 14; if (this.hearts <= 0) { this.phase = 'reset'; this.pt = 0; } }
+  },
+  ok() { this.successes++; },                                       // one successful interaction (the test reads it)
+  solved() { this.taskLog.push(this.tk.miss); this.phase = 'win'; this.pt = 0; },
+  cleanOK() { return this.taskLog.every(m => m <= this.perTask); },
+  update() {
+    this.pt++; if (this.heartShake > 0) this.heartShake--; this.fx = this.fx.filter(f => ++f.t < (f.life || 40));
+    if (this.tick) this.tick();
+    if (this.phase === 'win' && this.pt >= (this.winLen || 54)) {
+      this.ti++; if (this.ti >= this.taskCount) this.roomClear(); else this.nextTask();
+    } else if (this.phase === 'reset') {                              // out of hearts: the same room, one rung lower, never the map
+      this.fade = Math.min(1, this.pt / 25);
+      if (this.pt >= 30) { this.base = Math.max(1, this.base - 1); this.hadReset = true; this.resetRoom(); this.fade = 1; }
+    } else if (this.fade > 0) this.fade = Math.max(0, this.fade - 0.04);
+  },
+  roomClear() {
+    const clean = this.cleanOK() && !this.hadReset;
+    this.events = Skills.recordRoom(this.id, this.recordRung, clean, Game.now()); this.phase = 'clear'; this.pt = 0;
+  },
+  onTap(x, y) {
+    if (x > 199 && x < 227 && y < 27 && (this.phase === 'play' || this.phase === 'clear')) { Game.toMap(); return; }
+    if (this.phase === 'clear') { if (this.pt >= 20 && x > 100 && x < 220 && y > 60 && y < 142) Game.finishRoom(this.events); return; }
+    if (this.phase !== 'play') return;
+    const bs = this.buttons();
+    for (let i = bs.length - 1; i >= 0; i--) if (hitIn(x, y, bs[i])) { this.press(bs[i].id, bs[i]); return; }
+  },
+  isClear() { return this.phase === 'clear'; },
+  // ---- shared drawing ----
+  backdrop() {
+    g.rect(0, 0, W, H, PALETTE.K); g.sprite('wall', 0, 24); g.sprite('ground', 0, 142);
+    [[11, 46, 0], [301, 46, 5]].forEach(function (t) { g.sprite('torch', t[0], t[1] + 14); g.sprite(framesAt(6, t[2]) % 2 ? 'flame1' : 'flame0', t[0], t[1] + 3); });
+  },
+  hud() {
+    g.sprite('hudbar', 0, 0);
+    if (this.hasHearts) for (let i = 0; i < 3; i++) g.sprite(i < this.hearts ? 'heart_full' : 'heart_empty', 7 + i * 9, 7 + (this.heartShake > 0 && i === this.hearts ? (this.heartShake % 4 < 2 ? -1 : 1) : 0));
+    g.sprite('shield' + litQuarters(Save.data.badges.length), 43, 3);
+    Save.data.badges.slice(-2).forEach(function (id, i) { g.sprite('bg_' + id, 63 + i * 16, 3); });
+    g.rect(205, 5, 16, 14, PALETTE.K); g.rect(206, 6, 14, 12, '#96643A'); g.rect(208, 8, 10, 10, '#603C22'); g.rect(216, 12, 2, 2, PALETTE.G);
+  },
+  arrow() {
+    if (this.phase !== 'clear' || this.pt < 20) return; const bob = framesAt(3) % 2;
+    ctx.fillStyle = PALETTE.K; ctx.fillRect(139, 95 + bob, 42, 24); ctx.fillStyle = PALETTE.G; ctx.fillRect(141, 97 + bob, 38, 20);
+    ctx.fillStyle = PALETTE.K; ctx.fillRect(148, 105 + bob, 14, 4); ctx.fillRect(160, 101 + bob, 3, 12); ctx.fillRect(163, 103 + bob, 3, 8); ctx.fillRect(166, 105 + bob, 3, 4);
+  },
+  sparks() { for (const f of this.fx) if (f.k === 'spark') { const x = f.x + f.vx * f.t, y = f.y + f.vy * f.t + 0.08 * f.t * f.t; g.rect(x, y, 2, 2, f.t % 4 < 2 ? PALETTE.Y : PALETTE.O); } },
+  burst(x, y) { for (let i = 0; i < 10; i++) this.fx.push({ k: 'spark', t: 0, life: 40, x: x, y: y, vx: (i - 4.5) * 0.7, vy: -1.4 - (i % 3) * 0.5 }); },
+  draw() {
+    this.backdrop(); this.scene(); this.sparks(); this.hud(); this.arrow();
+    if (this.fade > 0) { ctx.fillStyle = 'rgba(14,13,26,' + this.fade + ')'; ctx.fillRect(0, 0, W, H); }
+  },
+};
+function defRoom(p) { return Object.assign(Object.create(RoomBase), p); }
+function knightAt(x, anim) { g.sprite(anim || (framesAt(2) % 2 ? 'knight.idle2' : 'knight'), x, 115); }
+
+/* ---- 2. Counterweight Gate: balance a scale ---- */
+// Nothing here can be lost and no heart is at stake: the beam just moves. The pile holds each stone once.
+function mkPile(r, need, dom, n, tensMode) {
+  let sol = [];
+  if (tensMode) { for (let i = 0; i < Math.floor(need / 10); i++) sol.push(10); for (let i = 0; i < need % 10; i++) sol.push(1); }
+  else {
+    const opts = dom.filter(a => a <= need); let tries = 0;
+    do { const a = pick(r, opts), b = need - a; sol = b === 0 ? [a] : dom.indexOf(b) >= 0 ? [a, b] : []; } while (!sol.length && ++tries < 60);
+    if (!sol.length) for (let i = 0; i < need; i++) sol.push(1);
+  }
+  const pile = sol.slice(); let guard = 0;
+  while ((pile.length < n || pile.reduce((a, b) => a + b, 0) <= need) && guard++ < 20) pile.push(tensMode ? (r() < 0.5 ? 10 : 1) : pick(r, dom));
+  return shuffle(pile, r).map(v => ({ v: v, on: false }));
+}
+const Gate = defRoom({
+  id: 'gate', code: '1.OA.D.7', hasHearts: false, perTask: 1, tilt: 0, lift: 0,
+  make(r) {
+    const rng = this.rng; let L, pre = 0, need, dom = [1, 2, 3], tens = false, n = 4;
+    if (r <= 2) { need = r === 1 ? rint(rng, 2, 5) : rint(rng, 5, 9); dom = r === 1 ? [1, 2, 3] : [1, 2, 3, 4, 5]; L = need; n = 4; }
+    else if (r <= 4) { const t = rint(rng, 1, 3); const o = rint(rng, r === 3 ? 0 : 1, Math.max(r === 3 ? 0 : 1, 4 - t)); need = t * 10 + o; L = need; tens = true; n = t + o + 3; }
+    else if (r <= 6) { L = rint(rng, r === 5 ? 8 : 12, r === 5 ? 14 : 20); pre = rint(rng, Math.max(3, L - 9), L - 4); need = L - pre; dom = [1, 2, 3, 4, 5, 6, 7, 8, 9].filter(v => v <= need); n = 4; }
+    else { pre = 10 * rint(rng, 1, 4); const a = rint(rng, 0, 1), b = rint(rng, 1, 3); need = a * 10 + b; L = pre + need; tens = true; n = a + b + 3; }
+    this.tilt = 0; this.lift = 0;
+    return { L: L, pre: pre, need: need, pile: mkPile(rng, need, dom, n, tens), over: 0 };
+  },
+  placed() { return this.tk.pile.filter(s => s.on).reduce((a, s) => a + s.v, 0); },
+  R() { return this.tk.pre + this.placed(); },
+  buttons() {
+    const t = this.tk, n = t.pile.length, x0 = Math.round(160 - n * 13), bs = [];
+    t.pile.forEach((s, i) => { if (!s.on) bs.push({ id: 's' + i, x: x0 + i * 26, y: 112, w: 24, h: 26 }); });
+    if (t.pile.some(s => s.on)) bs.push({ id: 'pan', x: 190, y: 58, w: 80, h: 44 });
+    return bs;
+  },
+  press(id) {
+    const t = this.tk;
+    if (id === 'pan') { for (let i = t.pile.length - 1; i >= 0; i--) if (t.pile[i].on) { t.pile[i].on = false; break; } return; }
+    const s = t.pile[+id.slice(1)]; s.on = true;
+    const R = this.R();
+    if (R > t.L) { t.over++; this.tk.miss += t.over > 1 ? 1 : 0; this.fx.push({ k: 'clunk', t: 0, life: 20 }); }   // overloaded: the beam tips back, nothing lost
+    else if (R === t.L) { this.ok(); this.solved(); this.burst(160, 60); } else this.ok();
+  },
+  hint() {
+    const t = this.tk; if (this.R() === t.L) return null;
+    if (this.R() > t.L) return 'pan';
+    const need = t.L - this.R(), c = t.pile.map((s, i) => [s, i]).filter(p => !p[0].on && p[0].v <= need);
+    // pick a stone that still leaves a solvable remainder
+    const left = t.pile.filter(s => !s.on); const can = (rem, idx) => rem === 0 || left.some((s, i) => idx.indexOf(i) < 0 && s.v <= rem && can(rem - s.v, idx.concat(i)));
+    for (const p of c) { const li = left.indexOf(p[0]); if (can(need - p[0].v, [li])) return 's' + p[1]; }
+    return 'pan';
+  },
+  tick() {
+    const R = this.R(), L = this.tk.L, d = L - R, goal = this.phase === 'win' ? 0 : d === 0 ? 0 : clampN(Math.sign(d) * (6 + Math.min(8, Math.abs(d) * 1.2)), -14, 14);
+    this.tilt += (goal - this.tilt) * 0.18; if (Math.abs(goal - this.tilt) < 0.2) this.tilt = goal;
+    this.lift = this.phase === 'win' ? Math.min(1, this.lift + 0.03) : Math.max(0, this.lift - 0.06);
+  },
+  scene() {
+    const t = this.tk, h = Math.round(this.tilt), px = 160, py = 46;
+    // the gate in its alcove, lifted by the chain once the beam is level
+    g.rect(130, 66, 60, 76, '#141428'); ctx.save(); ctx.beginPath(); ctx.rect(130, 66, 60, 76); ctx.clip();
+    const gy = 66 - Math.round(this.lift * 70);
+    for (let i = 0; i < 6; i++) g.rect(133 + i * 10, gy, 4, 76, '#566686'); for (let j = 0; j < 4; j++) g.rect(130, gy + 6 + j * 20, 60, 3, '#98AAC6'); ctx.restore();
+    g.rect(128, 64, 64, 3, PALETTE.K);
+    // beam, pivot and chain
+    g.rect(px - 4, py - 4, 8, 60, PALETTE.d); g.rect(px - 6, py + 52, 12, 6, PALETTE.K);
+    pline(px - 70, py + h, px + 70, py - h, PALETTE.K, 6); pline(px - 70, py + h + 1, px + 70, py - h + 1, PALETTE.G, 3);
+    g.rect(px - 5, py - 6, 10, 10, PALETTE.G); g.rect(px - 3, py - 4, 6, 6, PALETTE.g);
+    // pans: they hang from the beam ends
+    [[px - 70, py + h, t.L, 0], [px + 70, py - h, this.R(), 1]].forEach(function (p) {
+      const cx = p[0], by = p[1] + 30;
+      g.rect(cx - 1, p[1] + 2, 2, 28, PALETTE.s); g.rect(cx - 34, by, 68, 4, PALETTE.K); g.rect(cx - 33, by, 66, 3, PALETTE.s); g.rect(cx - 33, by, 66, 1, PALETTE.S);
+    });
+    const R = this.R(), rep = this.repr;
+    // left load, right load (preloaded part first, then the stones he placed)
+    qty(t.L, 90 - 34 + 4, py + h + 30 - 14, rep, PALETTE.S, { sc: 2 });
+    let rx = 230 - 34 + 4; const by = py - h + 30 - 14;
+    if (t.pre) rx += qty(t.pre, rx, by, rep, PALETTE.d, { noNum: true }) + 4;
+    t.pile.forEach(function (s) { if (s.on) rx += qty(s.v, rx, by, rep === 'symbolic' ? 'concrete' : rep, PALETTE.S, { noNum: true }) + 3; });
+    if (rep !== 'concrete') { numC(t.L, 90, py + h + 40, PALETTE.W, 2); numC(R, 230, py - h + 40, PALETTE.W, 2); }
+    // the pile
+    const n = t.pile.length, x0 = Math.round(160 - n * 13);
+    t.pile.forEach(function (s, i) {
+      if (s.on) return; const x = x0 + i * 26;
+      panel(x, 112, 24, 26, PALETTE.M); g.rect(x + 1, 113, 22, 2, PALETTE.L);
+      if (rep === 'symbolic') numC(s.v, x + 12, 120, PALETTE.K, 2); else { qty(s.v, x + 12 - (s.v >= 10 ? 3 : Math.min(s.v, 5) * 2), 118, 'concrete', PALETTE.K, { noNum: true }); if (rep === 'mixed') numC(s.v, x + 12, 108 + 6, PALETTE.W, 1); }
+    });
+        knightAt(14);
+  },
+});
+
+/* ---- 4. Crumbling Stair: step only on safe flagstones ---- */
+const STAIR_RULES = [{ m: 2, want: 0, c: '#2E70E0' }, { m: 2, want: 1, c: '#3CAA58' }, { m: 5, want: 0, c: '#FFCE40' }, { m: 10, want: 0, c: '#E64038' }];
+const Stair = defRoom({
+  id: 'stair', code: '2.OA.C.3', perTask: 1, sub: 'pick', st: 0, ky: 0, picked: -1,
+  make(r) {
+    const rules = r <= 2 ? [0, 0, 0] : r <= 4 ? [1, 1, 1] : r <= 6 ? [2, 2, 2] : r === 7 ? [0, 3, 3] : [1, 2, 3];   // the mixed stair changes its rule at a landing
+    return { rules: rules.map(i => STAIR_RULES[i]), s: 0, trio: null };
+  },
+  nextTask() { RoomBase.nextTask.call(this); this.sub = 'pick'; this.tk.s = 0; this.newTrio(); },
+  newTrio() {
+    const r = this.rng, t = this.tk, ru = t.rules[Math.min(t.s, 2)], m = ru.m, vals = [];
+    const lo = m === 10 ? 10 : m === 5 ? 5 : 1, hi = m === 10 ? 90 : m === 5 ? 50 : 20;
+    let safe; do { safe = rint(r, lo, hi); } while (safe % m !== ru.want);
+    vals.push({ v: safe, safe: true });
+    while (vals.length < 3) { const v = rint(r, lo, hi); if (v % m !== ru.want && !vals.some(x => x.v === v)) vals.push({ v: v, safe: false }); }
+    t.trio = shuffle(vals, r);
+  },
+  buttons() { if (this.sub !== 'pick') return []; return this.tk.trio.map((s, i) => ({ id: 'k' + i, x: 160 + (i - 1) * 50 - 22, y: 34, w: 44, h: 28 })); },
+  press(id) {
+    const t = this.tk, i = +id.slice(1), s = t.trio[i]; this.picked = i;
+    if (s.safe) { this.ok(); this.sub = 'hop'; this.pt = 0; } else { this.sub = 'crumble'; this.pt = 0; this.miss(true); }
+  },
+  hint() { return this.sub === 'pick' ? 'k' + this.tk.trio.findIndex(s => s.safe) : null; },
+  tick() {
+    const t = this.tk;
+    if (this.sub === 'hop' && this.pt >= 20) { t.s++; if (t.s >= 3) { this.sub = 'done'; this.solved(); this.burst(260, 60); } else { this.sub = 'pick'; this.newTrio(); } }
+    else if (this.sub === 'crumble' && this.pt >= 70 && this.phase === 'play') { t.s = Math.max(0, t.s - 1); this.sub = 'pick'; this.newTrio(); }
+  },
+  stepXY(k) { return { x: 40 + k * 66, y: 142 - 22 - k * 24 }; },   // landing k: left edge x, top y
+  stoneFace(s, x, y, w, rule, crumble) {
+    panel(x, y, w, 28, rule.c); g.rect(x + 1, y + 1, w - 2, 2, PALETTE.W);
+    g.rect(x + 2, y + 6, w - 4, 20, PALETTE.K); numC(s.v, x + w / 2, y + 11, PALETTE.W, 2);
+  },
+  scene() {
+    const t = this.tk, picked = this.picked;
+    // the stair itself, landings 0..3, each a stone slab carrying the number he stood on
+    for (let k = 0; k < 4; k++) {
+      const p = this.stepXY(k); g.rect(p.x, p.y, 58, 22 + k * 24, PALETTE.K); g.rect(p.x + 1, p.y + 1, 56, 20 + k * 24, '#647298'); g.rect(p.x + 1, p.y + 1, 56, 3, PALETTE.L);
+      for (let j = 8; j < 22 + k * 24; j += 12) g.rect(p.x + 1, p.y + j, 56, 1, '#4C587C');
+    }
+    // knight on his landing; during a hop he arcs to the next one
+    const a = this.stepXY(t.s), kx = a.x + 12;
+    let kxx = kx, ky = a.y - 27;
+    if (this.sub === 'hop') { const b = this.stepXY(t.s + 1), p = Math.min(1, this.pt / 20); kxx = kx + (b.x - a.x) * p; ky = a.y - 27 + (b.y - a.y) * p - Math.sin(p * Math.PI) * 14; }
+    else if (this.sub === 'crumble') { const b = this.stepXY(Math.max(0, t.s - 1)), p = clampN((this.pt - 40) / 24, 0, 1); kxx = kx + (b.x - a.x) * p; ky = a.y - 27 + (b.y - a.y) * p; }
+    g.sprite(this.sub === 'hop' ? 'knight.walk' : 'knight', kxx, ky);
+    // the three candidate flagstones, shown in the rule's own colour
+    const ru = t.rules[Math.min(t.s, 2)];
+    t.trio.forEach((s, i) => {
+      const x = 160 + (i - 1) * 50 - 22, y = 34;
+      if (this.sub === 'crumble' && i === picked) {
+        const m = ru.m, v = s.v, groups = Math.floor(v / m), rem = v % m, p = this.pt;
+        const open = clampN(p / 24, 0, 1), fall = Math.max(0, p - 44);
+        // the stone splits in two and its number is shown as equal groups; an odd leftover will not pair up
+        const lx = x - Math.round(open * 6), rx = x + 22 + Math.round(open * 6), yy = y + Math.round(fall * fall * 0.06);
+        panel(lx, yy, 22, 28, ru.c); panel(rx, yy, 22, 28, ru.c);
+        ctx.save(); ctx.globalAlpha = 1;
+        const gw = Math.min(3, Math.floor(40 / Math.max(1, groups + (rem ? 1 : 0)))), gx0 = x + 22 - Math.round((groups * (gw + 1)) / 2);
+        for (let q = 0; q < groups; q++) g.rect(gx0 + q * (gw + 1), yy + 38 + 0, gw, Math.min(m, 10), PALETTE.W);
+        if (rem) { const rxl = gx0 + groups * (gw + 1) + 3; for (let q = 0; q < rem; q++) g.rect(rxl, yy + 38 + q * 3, gw, 2, PALETTE.O); }
+        ctx.restore();
+        if (p < 30) numC(v, x + 22, yy + 11, PALETTE.W, 2);
+      } else if (this.sub === 'pick' || this.sub === 'hop') this.stoneFace(s, x, y, 44, ru);
+    });
+    g.sprite('banner', 292, 26);
+  },
+});
+
+/* ---- 3. Long Gallery: hop a number line in tens and ones ---- */
+const Gallery = defRoom({
+  id: 'gallery', code: '1.NBT.C.4', hasHearts: false, perTask: 0, hop: null,
+  make(r) {
+    const rng = this.rng; let lo = 0, hi = 100, start = 0, target, min;
+    if (r === 1) { hi = 10; target = rint(rng, 2, 4); }
+    else if (r === 2) { hi = 20; target = 10 + rint(rng, 1, 3); }
+    else if (r <= 4) { const t = rint(rng, 1, r === 3 ? 3 : 4), o = rint(rng, 0, 4 - t); target = 10 * t + (t + o < 2 ? 1 : o); }
+    else if (r <= 6) {
+      start = 10 * rint(rng, 1, 4); const t = rint(rng, 0, 3), o = rint(rng, 0, 4 - t), d = Math.max(2, t * 10 + o) === 1 ? 2 : (t + o < 2 ? 11 : t * 10 + o);
+      target = r === 6 && rng() < 0.5 && start - d >= 0 ? start - d : Math.min(100, start + d);
+    } else {
+      hi = 300; const h = rint(rng, 1, 2), t = rint(rng, 0, Math.min(2, 4 - h)), o = rint(rng, 0, Math.min(1, 4 - h - t)), d = h * 100 + t * 10 + o;
+      if (r === 8) { start = 100; target = rng() < 0.4 || start + d > hi ? Math.max(0, start - d) : start + d; } else target = d;
+    }
+    if (target === start) target = start + 1;
+    const d = Math.abs(target - start), hops = Math.floor(d / 100) + Math.floor((d % 100) / 10) + d % 10;
+    return { lo: lo, hi: hi, start: start, pos: start, target: target, min: r === 1 ? d : (r === 2 ? Math.floor(d / 10) + d % 10 : hops), hops: 0, dir: 1, big: r >= 7, tens: r >= 2, over: false, boots: [r >= 7 ? 100 : 0, r >= 2 ? 10 : 0, 1].filter(Boolean) };
+  },
+  px(v) { const t = this.tk; return Math.round(24 + (v - t.lo) / (t.hi - t.lo) * 272); },
+  buttons() {
+    const t = this.tk; if (this.hop) return []; const bs = [], n = t.boots.length, x0 = Math.round(160 - (n * 40 + 44) / 2 + 2);
+    t.boots.forEach((st, i) => bs.push({ id: 'b' + st, x: x0 + i * 40, y: 150, w: 36, h: 28 }));
+    bs.push({ id: 'dir', x: x0 + n * 40, y: 150, w: 36, h: 28 }); return bs;
+  },
+  press(id) {
+    const t = this.tk;
+    if (id === 'dir') { t.dir = -t.dir; return; }
+    const st = +id.slice(1), np = t.pos + t.dir * st; if (np < t.lo || np > t.hi) return;
+    this.hop = { from: t.pos, to: np, p: 0 }; t.hops++;
+  },
+  hint() {
+    const t = this.tk; if (this.hop || t.pos === t.target) return null;
+    const d = t.target - t.pos, want = d > 0 ? 1 : -1; if (t.dir !== want) return 'dir';
+    const a = Math.abs(d); const b = t.boots.slice().sort((p, q) => q - p).filter(s => s <= a)[0]; return 'b' + b;
+  },
+  tick() {
+    const t = this.tk; if (!this.hop) return;
+    this.hop.p++; if (this.hop.p >= 16) {
+      t.pos = this.hop.to; this.hop = null; this.ok(); this.fx.push({ k: 'light', t: 0, life: 40 });
+      if (t.pos === t.target) { t.miss = t.hops > t.min ? 1 : 0; this.solved(); }
+      else if ((t.target > t.start && t.pos > t.target) || (t.target < t.start && t.pos < t.target)) { if (!t.over) { t.over = true; } }
+    }
+  },
+  scene() {
+    const t = this.tk;
+    // the corridor floor is the number line: a stone strip with ticks, numbered at tens (hundreds on the long one)
+    g.rect(0, 142, W, 8, PALETTE.K); g.rect(0, 143, W, 6, '#647298'); g.rect(0, 143, W, 1, PALETTE.L);
+    const span = t.hi - t.lo, every = span <= 10 ? 1 : span <= 20 ? 5 : span <= 100 ? 10 : 50;
+    for (let v = t.lo; v <= t.hi; v += (span <= 20 ? 1 : every)) { const x = this.px(v), big = v % every === 0; g.rect(x, 143, 1, big ? 5 : 3, PALETTE.K); if (big && (span > 20 || span <= 10 || v % 5 === 0)) numC(v, x, 150, PALETTE.W, 1); }
+    // the door at the target
+    const dx = this.px(t.target), open = this.phase === 'win';
+    g.rect(dx - 11, 112, 22, 30, PALETTE.K); g.rect(dx - 10, 113, 20, 29, open ? '#141428' : '#603C22'); if (!open) { for (let i = 0; i < 4; i++) g.rect(dx - 9 + i * 5, 113, 1, 29, '#96643A'); g.rect(dx + 5, 128, 2, 2, PALETTE.G); }
+    // the landing tick glows
+    const lp = this.hop ? t.pos : t.pos, lx = this.px(lp); g.rect(lx - 1, 142, 3, 8, PALETTE.G);
+    let kx = this.px(t.pos), ky = 115;
+    if (this.hop) { const p = this.hop.p / 16; kx = Math.round(this.px(this.hop.from) + (this.px(this.hop.to) - this.px(this.hop.from)) * p); ky = 115 - Math.round(Math.sin(p * Math.PI) * 16); }
+    g.sprite(this.hop ? 'knight.walk' : 'knight', kx - 11, ky, this.hop ? this.hop.to < this.hop.from : t.dir < 0 && false);
+    if (!this.hop) numC(t.pos, this.px(t.pos), 136, PALETTE.G, 1);
+    // boots
+    const n = t.boots.length, x0 = Math.round(160 - (n * 40 + 44) / 2 + 2);
+    t.boots.forEach(function (st, i) {
+      const x = x0 + i * 40; panel(x, 152, 36, 26, '#603C22'); g.rect(x + 8, 157, 8, 12, PALETTE.G); g.rect(x + 8, 166, 16, 5, PALETTE.G); g.rect(x + 8, 157, 8, 1, PALETTE.Y);
+      if (st === 1) g.rect(x + 26, 164, 3, 3, PALETTE.Y); else if (st === 10) g.rect(x + 25, 158, 4, 12, PALETTE.Y); else { g.rect(x + 22, 158, 8, 12, PALETTE.Y); }
+    });
+    const bx = x0 + n * 40; panel(bx, 152, 36, 26, '#303A56');
+    const dr = t.dir > 0; pline(bx + 8, 165, bx + 28, 165, PALETTE.W, 2); if (dr) { pline(bx + 28, 165, bx + 22, 159, PALETTE.W, 2); pline(bx + 28, 165, bx + 22, 171, PALETTE.W, 2); } else { pline(bx + 8, 165, bx + 14, 159, PALETTE.W, 2); pline(bx + 8, 165, bx + 14, 171, PALETTE.W, 2); }
+  },
+});
+
+/* ---- 5. Clock Tower: set the hands ---- */
+function clockFace(cx, cy, r, h, m, ring) {
+  g.rect(cx - r, cy - r + 6, 2 * r, 2 * r - 12, PALETTE.K); g.rect(cx - r + 6, cy - r, 2 * r - 12, 2 * r, PALETTE.K); g.rect(cx - r + 2, cy - r + 2, 2 * r - 4, 2 * r - 4, PALETTE.K);
+  g.rect(cx - r + 2, cy - r + 7, 2 * r - 4, 2 * r - 14, ring); g.rect(cx - r + 7, cy - r + 2, 2 * r - 14, 2 * r - 4, ring); g.rect(cx - r + 3, cy - r + 3, 2 * r - 6, 2 * r - 6, ring);
+  g.rect(cx - r + 4, cy - r + 8, 2 * r - 8, 2 * r - 16, '#F2E8C8'); g.rect(cx - r + 8, cy - r + 4, 2 * r - 16, 2 * r - 8, '#F2E8C8'); g.rect(cx - r + 5, cy - r + 5, 2 * r - 10, 2 * r - 10, '#F2E8C8');
+  for (let i = 0; i < 12; i++) { const a = i * Math.PI / 6 - Math.PI / 2, big = i % 3 === 0, x0 = cx + Math.cos(a) * (r - 5), y0 = cy + Math.sin(a) * (r - 5), x1 = cx + Math.cos(a) * (r - (big ? 10 : 8)), y1 = cy + Math.sin(a) * (r - (big ? 10 : 8)); pline(x0, y0, x1, y1, PALETTE.K, big ? 2 : 1); }
+  const ha = ((h % 12) + m / 60) * Math.PI / 6 - Math.PI / 2, ma = m * Math.PI / 30 - Math.PI / 2;
+  pline(cx, cy, cx + Math.cos(ha) * (r * 0.5), cy + Math.sin(ha) * (r * 0.5), PALETTE.r, 3);
+  pline(cx, cy, cx + Math.cos(ma) * (r * 0.8), cy + Math.sin(ma) * (r * 0.8), PALETTE.b, 2);
+  g.rect(cx - 1, cy - 1, 3, 3, PALETTE.K);
+}
+function digital(x, y, h, m, sc) {
+  const s = (h === 0 ? 12 : h), mm = (m < 10 ? '0' : '') + m, w = g.textWidth(s, sc) + 3 * sc + g.textWidth(mm, sc) + 6;
+  panel(x - 4, y - 4, w + 8, 5 * sc + 8, '#141428'); let cx = x + 2; g.text(s, cx, y, PALETTE.E, sc); cx += g.textWidth(s, sc) + 2 * sc; g.rect(cx, y + sc, sc, sc, PALETTE.E); g.rect(cx, y + 3 * sc, sc, sc, PALETTE.E); cx += 3 * sc; g.text(mm, cx, y, PALETTE.E, sc);
+}
+const Clock = defRoom({
+  id: 'clock', code: '1.MD.B.3', hasHearts: false, perTask: 1,
+  make(r) {
+    const rng = this.rng, step = r === 1 ? 0 : r <= 3 ? 30 : r <= 5 ? 15 : 5;
+    const d = r === 1 ? rint(rng, 1, 3) : rint(rng, 1, 2), hT = rint(rng, 1, 12) % 12, skyT = r === 8 ? rint(rng, 0, 1) : 0;
+    const kmax = Math.min(step === 30 ? 1 : step === 15 ? 2 : step === 5 ? 3 : 0, 4 - d - skyT);          // at most four taps for a door
+    const k = step ? rint(rng, step === 30 ? 0 : 1, Math.max(kmax, step === 30 ? 0 : 1)) : 0, mT = k * step, h0 = ((hT - d) % 12 + 12) % 12;
+    const tk = { step: step, h: h0, m: 0, hT: hT, mT: mT, dig: r >= 7 && rng() < 0.5, sky: 0, skyT: skyT, sk: r === 8, taps: 0, min: d + k };
+    if (tk.sk && tk.skyT) tk.min++;
+    return tk;
+  },
+  matches() { const t = this.tk; return t.h === t.hT && t.m === t.mT && (!t.sk || t.sky === t.skyT); },
+  buttons() {
+    const t = this.tk, bs = [{ id: 'hour', x: 56, y: 108, w: 44, h: 28 }]; if (t.step) bs.push({ id: 'min', x: 104, y: 108, w: 40, h: 28 }); if (t.sk) bs.push({ id: 'sky', x: 8, y: 108, w: 44, h: 28 }); return bs;
+  },
+  press(id) {
+    const t = this.tk; t.taps++; this.ok();
+    if (id === 'hour') t.h = (t.h + 1) % 12; else if (id === 'min') t.m = (t.m + t.step) % 60; else t.sky = 1 - t.sky;
+    if (this.matches()) { t.miss = Math.max(0, t.taps - t.min); this.solved(); this.burst(160, 100); }
+  },
+  hint() { const t = this.tk; if (t.h !== t.hT) return 'hour'; if (t.m !== t.mT) return 'min'; if (t.sk && t.sky !== t.skyT) return 'sky'; return null; },
+  scene() {
+    const t = this.tk, win = this.phase === 'win';
+    // the door between the two clocks
+    g.rect(148, 70, 24, 72, PALETTE.K); g.rect(149, 71, 22, 71, win ? '#141428' : '#603C22'); if (!win) { for (let i = 0; i < 4; i++) g.rect(151 + i * 5, 71, 1, 71, '#96643A'); g.rect(165, 108, 2, 2, PALETTE.G); }
+    clockFace(88, 62, 36, t.h, t.m, PALETTE.G);
+    if (!t.dig) clockFace(232, 62, 36, t.hT, t.mT, PALETTE.s); else digital(214, 56, t.hT, t.mT, 2);
+    // the sundial marker (a little sun) above the dial, so the right-hand one reads as "the hour the door opens"
+    g.rect(226, 22, 12, 4, PALETTE.G);
+    if (!t.dig && this.rung >= 7) digital(206, 106, t.h, t.m, 1);
+    if (t.sk) { [[28, t.sky], [212, t.skyT]].forEach(function (s) { panel(s[0], 24, 24, 18, s[1] ? '#141C44' : '#60CCFF'); if (s[1]) { g.rect(s[0] + 15, 28, 4, 4, PALETTE.W); g.rect(s[0] + 4, 36, 1, 1, PALETTE.W); g.rect(s[0] + 9, 30, 1, 1, PALETTE.W); } else { g.rect(s[0] + 14, 28, 6, 6, PALETTE.Y); } }); }
+    // the controls: a short hand and a long hand
+    const b = this.buttons();
+    b.forEach(function (q) {
+      panel(q.x, q.y, q.w, q.h, '#303A56'); const cx = q.x + q.w / 2, cy = q.y + q.h / 2;
+      if (q.id === 'hour') { pline(cx, cy + 6, cx, cy - 4, PALETTE.R, 3); g.rect(cx - 2, cy - 8, 5, 1, PALETTE.R); }
+      else if (q.id === 'min') { pline(cx, cy + 8, cx, cy - 10, PALETTE.B, 2); g.rect(cx - 2, cy - 12, 5, 1, PALETTE.B); }
+      else { g.rect(cx - 6, cy - 6, 12, 12, t.sky ? '#141C44' : '#60CCFF'); g.rect(cx - 2, cy - 2, 5, 5, t.sky ? PALETTE.W : PALETTE.Y); }
+    });
+    knightAt(284);
+  },
+});
+
+/* ---- 6. Toll Gate: pay exact change ---- */
+const COINS = { 1: { c: '#B8683A', r: 4 }, 5: { c: '#B4BCCB', r: 5 }, 10: { c: '#DCE6F4', r: 4 }, 25: { c: '#E6ECF6', r: 6 }, 100: { c: '#FFCE40', r: 6 } };
+function coinFace(v, cx, cy, ghost) {
+  const k = COINS[v], r = k.r;
+  if (ghost) { ctx.save(); ctx.globalAlpha = 0.45; }
+  g.rect(cx - r + 1, cy - r, 2 * r - 1, 2 * r + 1, PALETTE.K); g.rect(cx - r, cy - r + 1, 2 * r + 1, 2 * r - 1, PALETTE.K);
+  g.rect(cx - r + 2, cy - r + 1, 2 * r - 3, 2 * r - 1, k.c); g.rect(cx - r + 1, cy - r + 2, 2 * r - 1, 2 * r - 3, k.c);
+  g.rect(cx - r + 2, cy - r + 1, 2 * r - 3, 1, PALETTE.W);
+  if (v >= 5) { const s = v === 100 ? 1 : v, w = g.textWidth(s, 1); g.text(s, Math.round(cx - w / 2), cy - 2, PALETTE.K, 1); } else g.rect(cx - 1, cy - 1, 2, 2, '#7A4020');
+  if (ghost) ctx.restore();
+}
+function priceTag(v, x, y, repr, rung) {                          // coins as a picture, or the numerals the rung asks for
+  if (rung >= 8) { const d = Math.floor(v / 100), c = v % 100; g.rect(x, y + 1, 1, 9, PALETTE.G); g.rect(x - 2, y + 2, 5, 1, PALETTE.G); g.rect(x - 2, y + 6, 5, 1, PALETTE.G); g.text(d, x + 6, y + 2, PALETTE.W, 2); g.rect(x + 14, y + 10, 2, 2, PALETTE.W); g.text(c < 10 ? '0' + c : c, x + 19, y + 2, PALETTE.W, 2); return; }
+  if (repr === 'symbolic') { g.text(v, x, y + 2, PALETTE.W, 2); const w = g.textWidth(v, 2); g.rect(x + w + 3, y + 5, 4, 5, PALETTE.W); g.rect(x + w + 4, y + 6, 2, 3, '#141428'); g.rect(x + w + 5, y + 6, 2, 1, '#141428'); return; }
+  let cx = x + 6; const left = { 25: 0, 10: 0, 5: 0, 1: 0 }; let rest = v;
+  [25, 10, 5, 1].forEach(function (c) { left[c] = Math.floor(rest / c); rest %= c; });
+  [25, 10, 5, 1].forEach(function (c) { for (let i = 0; i < left[c] && cx < x + 112; i++) { coinFace(c, cx, y + 8, false); cx += COINS[c].r * 2 + 2; } });
+}
+const Toll = defRoom({
+  id: 'toll', code: '2.MD.C.8', perTask: 0, hand: null, sub: 'pick', under: 0, change: null,
+  make(r) {
+    const rng = this.rng, kinds = r <= 2 ? [1, 5] : r <= 4 ? [1, 5, 10] : r <= 7 ? [1, 5, 10, 25] : [1, 5, 10, 25, 100];
+    const cap = r <= 2 ? 10 : r <= 4 ? 50 : 99; let sol, price, tries = 0;
+    do {
+      const k = r === 1 ? rint(rng, 1, 3) : rint(rng, 2, 3); sol = []; for (let i = 0; i < k; i++) sol.push(pick(rng, kinds));
+      price = sol.reduce((a, b) => a + b, 0);
+    } while (++tries < 400 && ((r < 8 && price > cap) || (r === 8 && price < 101) || price < 2 || (r >= 3 && r % 2 && new Set(sol).size < 2)));
+    const purse = {}; kinds.forEach(k => { purse[k] = Math.min(4, Math.max(2, sol.filter(s => s === k).length + 1)); });
+    this.hand = []; this.sub = 'pick'; this.under = 0; this.change = null;
+    return { price: price, sol: sol, purse: purse, kinds: kinds, exact: true };
+  },
+  total() { return this.hand.reduce((a, b) => a + b, 0); },
+  buttons() {
+    if (this.sub !== 'pick') return []; const t = this.tk, bs = [];
+    t.kinds.forEach((k, i) => { if (t.purse[k] - this.hand.filter(h => h === k).length > 0) bs.push({ id: 'c' + k, x: 6 + i * 38, y: 100, w: 36, h: 34 }); });
+    if (this.hand.length) { bs.push({ id: 'clr', x: 6 + t.kinds.length * 38, y: 100, w: 28, h: 34 }); bs.push({ id: 'pay', x: 222, y: 94, w: 70, h: 48 }); }
+    return bs;
+  },
+  press(id) {
+    const t = this.tk;
+    if (id === 'clr') { this.hand = []; this.under = 0; return; }
+    if (id[0] === 'c') { this.hand.push(+id.slice(1)); this.under = 0; this.ok(); return; }
+    const tot = this.total();
+    if (tot < t.price) { this.under = 90; this.ok(); return; }                                  // short: the ghost of what is missing, nothing lost
+    if (tot === t.price) { this.sub = 'paid'; this.pt = 0; this.solved(); this.burst(256, 96); return; }
+    t.exact = false;                                                                           // over: change is counted back, coin by coin
+    if (this.rung >= 7) { this.miss(true); this.hand = []; this.under = 0; return; }           // exact change is required from this rung
+    let rest = tot - t.price; const ch = []; [100, 25, 10, 5, 1].forEach(function (c) { while (rest >= c) { ch.push(c); rest -= c; } });
+    t.miss = 1; this.change = { coins: ch, n: 0 }; this.sub = 'change'; this.pt = 0;
+  },
+  hint() {
+    const t = this.tk; if (this.sub !== 'pick') return null; const need = t.sol.slice();
+    for (const h of this.hand) { const i = need.indexOf(h); if (i < 0) return 'clr'; need.splice(i, 1); }
+    return need.length ? 'c' + need[0] : 'pay';
+  },
+  tick() {
+    if (this.under > 0) this.under--;
+    if (this.sub === 'change') { if (this.pt % 18 === 0 && this.change.n < this.change.coins.length) this.change.n++; if (this.change.n >= this.change.coins.length && this.pt > this.change.coins.length * 18 + 30) { this.sub = 'paid'; this.solved(); } }
+  },
+  scene() {
+    const t = this.tk, tot = this.total(), rep = this.repr;
+    panel(176, 26, 128, 30, '#603C22'); panel(180, 29, 120, 24, '#141428'); priceTag(t.price, 188, 33, rep, this.rung);
+    // Odo, with an open hand: the running total sits in it as coins
+    const oy = 142 - ART.odo.h, pose = this.sub === 'change' ? 'odo.count' : (this.under > 0 ? 'odo.palm' : 'odo');
+    g.sprite(pose, 236, oy);
+    let hx = 214; this.hand.slice(0, 9).forEach(function (c) { coinFace(c, hx, 112, false); hx += 5; });
+    if (this.under > 0) {                                                                       // the ghost of the shortfall
+      let gx = 206, rest = t.price - tot; [25, 10, 5, 1].forEach(c => { while (rest >= c && gx < 262) { coinFace(c, gx, 88, true); gx += COINS[c].r * 2 + 2; rest -= c; } });
+    }
+    if (this.change) for (let i = 0; i < this.change.n; i++) coinFace(this.change.coins[i], 196 - i * 10, 128, false);
+    t.kinds.forEach((k, i) => {
+      const left = t.purse[k] - this.hand.filter(h => h === k).length, x = 6 + i * 38;
+      panel(x, 100, 36, 34, left > 0 ? '#603C22' : '#303A56'); if (left > 0) coinFace(k, x + 18, 112, false);
+      for (let j = 0; j < left; j++) g.rect(x + 6 + j * 7, 124, 5, 3, COINS[k].c);
+    });
+    if (this.hand.length && this.sub === 'pick') { const x = 6 + t.kinds.length * 38; panel(x, 100, 28, 34, '#303A56'); pline(x + 20, 112, x + 8, 112, PALETTE.W, 2); pline(x + 8, 112, x + 12, 108, PALETTE.W, 2); pline(x + 8, 112, x + 12, 116, PALETTE.W, 2); g.rect(x + 8, 120, 12, 3, PALETTE.W); }
+    knightAt(186);
+  },
+});
+
+/* ---- 8. Armoury: stack an array ---- */
+function ball(x, y, c) { g.rect(x + 1, y, 5, 7, PALETTE.K); g.rect(x, y + 1, 7, 5, PALETTE.K); g.rect(x + 1, y + 1, 5, 5, c || '#566686'); g.rect(x + 2, y + 2, 2, 2, PALETTE.L); }
+const Armoury = defRoom({
+  id: 'armoury', code: '2.OA.C.4', perTask: 0, rows: 0, over: 0,
+  make(r) {
+    const rng = this.rng; const mode = r <= 4 ? 'rows' : r <= 6 ? 'grow' : 'two'; let R, C, R1 = 0, C1 = 0;
+    if (mode === 'rows') { C = rint(rng, 2, 5); R = r === 1 ? rint(rng, 1, 2) : rint(rng, 2, 4); if (R * C < 3) C = 3; }
+    else if (mode === 'grow') { const o = pick(rng, [[2, 3], [3, 2], [2, 4], [4, 2], [3, 3], [2, 2]]); R = o[0]; C = o[1]; }
+    else { R1 = rint(rng, 2, 3); C1 = rint(rng, 2, 3); const o = pick(rng, [[1, 3], [2, 2], [1, 4], [2, 3], [3, 2]]); R = o[0]; C = o[1]; }
+    this.rows = 0; this.over = 0; this.gR = 1; this.gC = 1; this.flyT = 0;
+    return { mode: mode, R: R, C: C, R1: R1, C1: C1, N: R * C + R1 * C1 };
+  },
+  buttons() {
+    const t = this.tk; if (this.over) return [];
+    if (t.mode === 'rows') return [{ id: 'row', x: 30, y: 60, w: 110, h: 80 }, { id: 'row', x: 236, y: 96, w: 60, h: 44 }];
+    return [{ id: 'addc', x: 28, y: 104, w: 44, h: 30 }, { id: 'addr', x: 80, y: 104, w: 44, h: 30 }, { id: 'clr', x: 132, y: 104, w: 30, h: 30 }];
+  },
+  press(id) {
+    const t = this.tk;
+    if (id === 'row') { this.rows++; this.flyT = 0; this.ok(); if (this.rows * t.C === t.N) { this.solved(); this.burst(90, 70); } else if (this.rows * t.C > t.N) { this.over = 40; this.miss(true); } return; }
+    if (id === 'clr') { this.gR = 1; this.gC = 1; return; }
+    if (id === 'addc') this.gC++; else this.gR++;
+    this.ok(); const a = this.gR * this.gC + t.R1 * t.C1;
+    if (a === t.N) { this.solved(); this.burst(90, 70); } else if (a > t.N) { this.over = 40; this.miss(true); }
+  },
+  hint() {
+    const t = this.tk; if (this.over) return null;
+    if (t.mode === 'rows') return 'row';
+    if (this.gR > t.R || this.gC > t.C) return 'clr';
+    return this.gC < t.C ? 'addc' : 'addr';
+  },
+  tick() { if (this.flyT < 40) this.flyT++; if (this.over > 0 && --this.over === 0) { this.rows = 0; this.gR = 1; this.gC = 1; } },
+  scene() {
+    const t = this.tk, rep = this.repr;
+    panel(236, 28, 62, 40, '#F2E8C8'); g.rect(240, 32, 54, 1, '#BA8652');                       // the chit: how many are needed
+    if (rep === 'symbolic') numC(t.N, 267, 40, PALETTE.K, 2); else { for (let i = 0; i < t.N; i++) g.rect(240 + (i % 10) * 5 + 1, 36 + ((i / 10) | 0) * 5, 4, 4, PALETTE.K); if (rep === 'mixed') numC(t.N, 267, 58, PALETTE.K, 1); }
+    const x0 = 36, y0 = 62, p = 11; panel(x0 - 6, y0 - 6, 8 * p + 4, 4 * p + 12, '#603C22');
+    for (let j = 0; j < 4; j++) for (let i = 0; i < 8; i++) if (t.mode === 'rows' ? i < t.C : (i < 5 || t.mode === 'two')) g.rect(x0 + i * p + 1, y0 + (3 - j) * p + 1, 8, 8, '#2A1C14');
+    const col = this.over ? PALETTE.O : undefined;
+    if (t.mode === 'rows') for (let j = 0; j < this.rows; j++) for (let i = 0; i < t.C; i++) { const drop = j === this.rows - 1 ? Math.max(0, 14 - this.flyT * 2) : 0; ball(x0 + i * p + 1, y0 + (3 - j) * p + 1 - drop, col); }
+    else {
+      for (let j = 0; j < this.gR; j++) for (let i = 0; i < this.gC; i++) ball(x0 + i * p + 1, y0 + (3 - j) * p + 1, col);
+      if (t.mode === 'two') for (let j = 0; j < t.R1; j++) for (let i = 0; i < t.C1; i++) ball(x0 + 5 * p + 1 + i * p, y0 + (3 - j) * p + 1, '#7A4020');
+    }
+    if (t.mode === 'rows') { g.rect(244, 112, 46, 30, PALETTE.K); for (let i = 0; i < 6; i++) ball(248 + (i % 3) * 13, 116 + ((i / 3) | 0) * 11, undefined); }
+    else {
+      [['addc', 28, 0], ['addr', 80, 1]].forEach(function (b) { panel(b[1], 104, 44, 30, '#303A56'); const cx = b[1] + 22; if (!b[2]) { g.rect(cx - 8, 112, 4, 14, PALETTE.W); g.rect(cx - 2, 112, 4, 14, PALETTE.W); plus(cx + 4, 116, PALETTE.G); } else { g.rect(cx - 10, 111, 14, 3, PALETTE.W); g.rect(cx - 10, 116, 14, 3, PALETTE.W); plus(cx + 6, 114, PALETTE.G); } });
+      panel(132, 104, 30, 30, '#303A56'); pline(144, 116, 152, 116, PALETTE.W, 2); pline(152, 116, 150, 112, PALETTE.W, 2); g.rect(142, 122, 12, 3, PALETTE.W);
+    }
+    // the running sum: each finished row's count, added on
+    const n = t.mode === 'rows' ? this.rows : this.gR, c = t.mode === 'rows' ? t.C : this.gC, sy = 76, sx = 176;
+    for (let j = 0; j < n; j++) {
+      const x = sx + j * (rep === 'symbolic' ? 20 : 26);
+      if (rep !== 'symbolic') dots(c, x, sy, Math.min(c, 5), PALETTE.S, 4, 3);
+      if (rep !== 'concrete') numC(c, x + (rep === 'symbolic' ? 4 : Math.min(c, 5) * 2), sy + (rep === 'symbolic' ? 0 : 10), PALETTE.W, rep === 'symbolic' ? 2 : 1);
+      if (j < n - 1) plus(x + (rep === 'symbolic' ? 12 : Math.min(c, 5) * 4 + 1), sy + 2, PALETTE.G);
+    }
+    knightAt(190);
+  },
+});
+
+/* ---- 7. Moat Crossing: measure and choose a plank ---- */
+const Moat = defRoom({
+  id: 'moat', code: '2.MD.A.1', perTask: 0, sub: 'play', rodT: 0, cross: null,
+  make(r) {
+    const rng = this.rng, u = r <= 3 ? 20 : 14; let L, a = 0, b = 0;
+    if (r <= 2) L = rint(rng, 2, 5); else if (r === 3) L = rint(rng, 2, 6); else if (r === 5) L = rint(rng, 3, 8);
+    else if (r === 6) { a = rint(rng, 2, 4); L = a * 2; } else { a = rint(rng, 2, 4); b = rint(rng, 2, 4); L = a + b; }
+    const need = r >= 6 ? 2 : r >= 3 ? 1 : 0;                       // measuring taps before a plank can be chosen
+    const cand = new Set([L]);
+    if (r === 6) { cand.add(a); cand.add(Math.min(9, L + 2)); }
+    else while (cand.size < (r === 1 ? 2 : 3)) { const d = rint(rng, 1, 2) * (rng() < 0.5 ? -1 : 1), v = L + d; if (v >= 1 && v <= 9) cand.add(v); }
+    const planks = shuffle(Array.from(cand), rng).map(v => ({ len: v, used: false }));
+    this.sub = 'play'; this.cross = null;
+    return { L: L, u: u, planks: planks, a: a, b: b, need: need, laid: 0, order: 0, r: r };
+  },
+  unitPx() { return this.tk.r === 6 ? 14 : this.tk.u; },
+  geom() { const t = this.tk, lw = t.L * this.unitPx(); return { lw: lw, gx: Math.round(160 - lw / 2) }; },
+  buttons() {
+    const t = this.tk; if (this.sub !== 'play') return []; const bs = [], G = this.geom();
+    if (t.laid < t.need) bs.push({ id: 'gap', x: G.gx - 4, y: 128, w: G.lw + 8, h: 40 });
+    else t.planks.forEach((p, i) => { if (!p.used) bs.push({ id: 'p' + i, x: 14, y: 30 + i * 28, w: 150, h: 26 }); });
+    return bs;
+  },
+  press(id) {
+    const t = this.tk;
+    if (id === 'gap') { t.laid++; this.rodT = 0; this.ok(); return; }
+    const p = t.planks[+id.slice(1)];
+    if (t.r === 2) { const rest = t.planks.filter(q => !q.used).map(q => q.len); if (p.len === Math.min.apply(null, rest)) { p.used = true; p.ord = ++t.order; this.ok(); if (t.order === 3) { this.solved(); this.burst(160, 60); } } else this.miss(true); return; }
+    if (p.len === t.L) { this.sub = 'cross'; this.pt = 0; this.cross = p; this.ok(); this.solved(); this.burst(160, 130); }
+    else { this.sub = p.len < t.L ? 'fall' : 'bounce'; this.pt = 0; this.cross = p; this.miss(true); }
+  },
+  hint() {
+    const t = this.tk; if (this.sub !== 'play') return null;
+    if (t.laid < t.need) return 'gap';
+    if (t.r === 2) { const un = t.planks.filter(q => !q.used), m = Math.min.apply(null, un.map(q => q.len)); return 'p' + t.planks.indexOf(un.filter(q => q.len === m)[0]); }
+    return 'p' + t.planks.findIndex(p => p.len === t.L);
+  },
+  tick() { this.rodT++; if ((this.sub === 'fall' && this.pt > 70) || (this.sub === 'bounce' && this.pt > 40)) this.sub = 'play'; },
+  scene() {
+    const t = this.tk, G = this.geom(), u = this.unitPx(), rep = this.repr;
+    g.rect(G.gx, 142, G.lw, 38, '#1A44A0'); for (let i = 0; i < G.lw; i += 8) g.rect(G.gx + i + (framesAt(3) % 2) * 3, 146, 4, 1, PALETTE.k);
+    g.rect(G.gx - 2, 142, 2, 38, PALETTE.K); g.rect(G.gx + G.lw, 142, 2, 38, PALETTE.K);
+    if (t.r >= 7) g.rect(G.gx + t.a * 14 - 1, 128, 3, 40, '#98AAC6');
+    knightAt(G.gx - 34);
+    g.rect(G.gx + G.lw + 22, 112, 3, 30, PALETTE.K); g.rect(G.gx + G.lw + 25, 114, 12, 8, PALETTE.R);
+    // the measuring rods lie along the gap, unit by unit
+    const rodRow = function (x, y, n, w, c, shown) { for (let i = 0; i < shown; i++) { g.rect(x + i * w, y, w - 1, 6, PALETTE.K); g.rect(x + i * w + 1, y + 1, w - 3, 4, i % 2 ? c : '#CE9218'); } };
+    const say = (n, x, y, c) => { if (rep === 'concrete') dots(n, x, y, 5, c, 4, 3); else numC(n, x + 6, y, PALETTE.W, 2); };
+    if (t.r >= 3 && t.r !== 7 && t.r !== 8) {
+      const rods = t.r === 6 ? [{ n: t.a, w: 28, c: PALETTE.G, y: 134 }, { n: t.L, w: 14, c: PALETTE.k, y: 124 }] : [{ n: t.L, w: u, c: PALETTE.G, y: 134 }];
+      for (let k = 0; k < Math.min(t.laid, rods.length); k++) { const rd = rods[k], shown = k === t.laid - 1 ? Math.min(rd.n, Math.floor(this.rodT / 3) + 1) : rd.n; rodRow(G.gx, rd.y, rd.n, rd.w, rd.c, shown); if (shown >= rd.n) say(rd.n, G.gx + G.lw + 4, rd.y - 4, rd.c); }
+    } else if (t.r >= 7) [[0, t.a, 134], [t.a, t.b, 124]].forEach(function (s, k) { if (t.laid > k) { rodRow(G.gx + s[0] * 14, s[2], s[1], 14, PALETTE.G, s[1]); numC(s[1], G.gx + (s[0] + s[1] / 2) * 14, s[2] - 9, PALETTE.W, 1); } });
+    t.planks.forEach(function (p, i) {
+      const y = 34 + i * 28, wpx = p.len * u; if (p.used && t.r !== 2) return;
+      g.rect(14, y - 2, wpx + 4, 20, PALETTE.K); g.rect(15, y - 1, wpx + 2, 18, '#BA8652'); g.rect(15, y - 1, wpx + 2, 2, '#D8A870');
+      if (t.r >= 3) for (let k = 1; k < p.len; k++) g.rect(15 + k * u, y - 1, 1, 18, '#603C22');
+      if (t.r === 2 && p.used) numC(p.ord, 15 + wpx / 2, y + 4, PALETTE.K, 2);
+      if (t.r >= 5) numC(p.len, 15 + wpx + 14, y + 4, PALETTE.W, 2);
+    });
+    if (this.sub === 'cross' || this.sub === 'fall' || this.sub === 'bounce') {
+      const p = this.cross, wpx = p.len * u;
+      if (this.sub === 'cross') { g.rect(G.gx, 138, wpx, 5, PALETTE.K); g.rect(G.gx, 138, wpx, 3, '#BA8652'); }
+      else if (this.sub === 'fall') { const y = 138 + Math.min(14, this.pt * 0.5) + (this.pt > 30 ? Math.sin(this.pt / 4) * 1.5 : 0); g.rect(G.gx, y, wpx, 5, PALETTE.K); g.rect(G.gx, y, wpx, 3, '#BA8652'); }
+      else { const y = 124 - Math.abs(Math.sin(this.pt / 5)) * 10 * (1 - this.pt / 40); g.rect(G.gx - 6, y, wpx, 5, PALETTE.K); g.rect(G.gx - 6, y, wpx, 3, '#BA8652'); }
+    }
+  },
+});
+
+/* ---- 10. Quartermaster's Ledger: sort stores into a bar chart ---- */
+const ITEM_ICONS = [
+  { rows: ['..G....', '.rrrrr.', 'rrrrrrr', 'rrrrrrr', 'rrrrrrr', '.rrrrr.', '..r.r..'], pal: { r: '#E64038', G: '#3CAA58' } },
+  { rows: ['.......', '..bbb..', '.bbbbb.', '.bbbbb.', '..bbb..', '.bbbbb.', '.bbbbb.'], pal: { b: '#2E70E0' } },
+  { rows: ['..ttt..', '.ttttt.', 'ttttttt', 'ttttttt', 'ttttttt', '.ttttt.', '.......'], pal: { t: '#CE9218' } },
+  { rows: ['.gg....', 'g..g...', 'g..g...', '.gggggg', '...g.g.', '...g...', '.......'], pal: { g: '#FFCE40' } },
+];
+function itemIcon(k, x, y) {
+  const ic = ITEM_ICONS[k];
+  ic.rows.forEach(function (row, j) { for (let i = 0; i < 7; i++) { const ch = row[i]; if (ch !== '.') g.rect(x + i, y + j, 1, 1, ic.pal[ch]); } });
+}
+const BAR_COL = ['#E64038', '#2E70E0', '#CE9218', '#FFCE40'];
+const Ledger = defRoom({
+  id: 'ledger', code: '1.MD.C.4', perTask: 0, taskCount: 1,
+  make(r) {
+    const rng = this.rng, nc = r <= 2 ? rint(rng, 2, 3) : r <= 4 || r >= 7 ? 3 : 4;
+    const q = r <= 2 ? pick(rng, ['tall', 'short']) : r <= 4 ? 'diff' : r <= 6 ? pick(rng, ['tall', 'short']) : 'sum';
+    let counts, tries = 0, good;
+    do {
+      counts = []; for (let i = 0; i < nc; i++) counts.push(rint(rng, 1, nc === 4 ? 3 : 4)); tries++;
+      const tot = counts.reduce((a, b) => a + b, 0), mx = Math.max.apply(null, counts), mn = Math.min.apply(null, counts);
+      const uMax = counts.filter(c => c === mx).length === 1, uMin = counts.filter(c => c === mn).length === 1;
+      good = tot <= 7 && tot >= 4 && mx !== mn && (q === 'tall' ? uMax : q === 'short' ? uMin : uMax && uMin);
+    } while (!good && tries < 800);
+    const hi = counts.indexOf(Math.max.apply(null, counts)), lo = counts.indexOf(Math.min.apply(null, counts));
+    const kinds = shuffle([0, 1, 2, 3], rng).slice(0, nc), items = []; counts.forEach((n, i) => { for (let k = 0; k < n; k++) items.push({ cat: i, done: false, t: 0 }); });
+    shuffle(items, rng);
+    let doors, ans;
+    if (q === 'tall' || q === 'short') { doors = counts.map((c, i) => ({ col: i })); ans = q === 'tall' ? hi : lo; }
+    else {
+      const val = q === 'diff' ? counts[hi] - counts[lo] : counts[hi] + counts[lo], opts = new Set([val]);
+      [val + 1, val - 1, counts[hi], val + 2, val + 3].forEach(v => { if (opts.size < 3 && v >= 1 && v !== val) opts.add(v); });
+      doors = shuffle(Array.from(opts), rng).map(v => ({ val: v })); ans = doors.findIndex(d => d.val === val);
+    }
+    return { nc: nc, counts: counts, kinds: kinds, items: items, q: q, hi: hi, lo: lo, doors: doors, ans: ans, bars: r >= 7, flash: 0 };
+  },
+  sorted() { return this.tk.items.every(i => i.done); },
+  colX(i) { const n = this.tk.nc, w = 240 / n; return Math.round(40 + w * (i + 0.5)); },
+  doorX(i) { const t = this.tk; return (t.q === 'tall' || t.q === 'short' ? this.colX(i) : 160 + (i - (t.doors.length - 1) / 2) * 60) - 14; },
+  buttons() {
+    const t = this.tk, bs = [];
+    if (!this.sorted()) { t.items.forEach((it, i) => { if (!it.done) bs.push({ id: 'i' + i, x: Math.round(160 + (i - (t.items.length - 1) / 2) * 26) - 12, y: 26, w: 24, h: 24 }); }); return bs; }
+    t.doors.forEach((d, i) => bs.push({ id: 'd' + i, x: this.doorX(i), y: 106, w: 28, h: 36 }));
+    return bs;
+  },
+  press(id) {
+    const t = this.tk;
+    if (id[0] === 'i') { const it = t.items[+id.slice(1)]; it.done = true; it.t = 0; this.ok(); return; }
+    const i = +id.slice(1);
+    if (i === t.ans) { this.ok(); this.solved(); this.burst(160, 110); } else { this.miss(true); t.flash = 60; }
+  },
+  hint() { const t = this.tk; if (!this.sorted()) return 'i' + t.items.findIndex(i => !i.done); return 'd' + t.ans; },
+  tick() { const t = this.tk; t.items.forEach(i => { if (i.done && i.t < 30) i.t++; }); if (t.flash > 0) t.flash--; },
+  count(cat) { return this.tk.items.filter(i => i.cat === cat && i.done && i.t >= 18).length; },
+  scene() {
+    const t = this.tk, rep = this.repr, sorted = this.sorted();
+    panel(24, 56, 272, 48, '#603C22'); g.rect(26, 58, 268, 44, '#2A1C14');
+    for (let i = 0; i < t.nc; i++) {
+      const cx = this.colX(i), n = this.count(i);
+      g.rect(cx - 14, 99, 28, 2, PALETTE.G);
+      if (t.bars) { if (n) { g.rect(cx - 8, 98 - n * 8, 16, n * 8, PALETTE.K); g.rect(cx - 7, 99 - n * 8, 14, n * 8 - 2, BAR_COL[t.kinds[i]]); } for (let k = 1; k < n; k++) g.rect(cx - 7, 98 - k * 8, 14, 1, PALETTE.K); }
+      else for (let k = 0; k < n; k++) itemIcon(t.kinds[i], cx - 3, 90 - k * 8);
+      const lit = sorted && t.flash && (t.q === 'tall' ? i === t.hi : t.q === 'short' ? i === t.lo : false) && ((t.flash >> 3) % 2);
+      if (lit) g.rect(cx - 12, 58, 24, 2, PALETTE.G);
+    }
+    t.items.forEach((it, i) => {
+      const x = Math.round(160 + (i - (t.items.length - 1) / 2) * 26) - 3, y = 32;
+      if (!it.done) { panel(x - 5, y - 4, 17, 15, '#96643A'); itemIcon(t.kinds[it.cat], x, y); }
+      else if (it.t < 18) { const p = it.t / 18, tx = this.colX(it.cat), ty = 90 - this.count(it.cat) * 8; itemIcon(t.kinds[it.cat], Math.round(x + (tx - 3 - x) * p), Math.round(y + (ty - y) * p - Math.sin(p * Math.PI) * 10)); }
+    });
+    if (sorted) {                                                           // the question, posed physically, then the doors
+      panel(130, 26, 60, 26, '#141428');
+      if (t.q === 'tall' || t.q === 'short') { g.rect(146, 32, 10, 14, PALETTE.G); g.rect(158, t.q === 'tall' ? 32 : 40, 10, t.q === 'tall' ? 14 : 6, PALETTE.G); pline(176, t.q === 'tall' ? 44 : 34, 176, t.q === 'tall' ? 32 : 46, PALETTE.W, 2); }
+      else { g.rect(140, 31, 8, 18, PALETTE.G); g.rect(152, 41, 8, 8, PALETTE.G); if (t.q === 'diff') minus(166, 38, PALETTE.W); else plus(166, 38, PALETTE.W); g.rect(174, 38, 6, 6, '#98AAC6'); }
+      t.doors.forEach((d, i) => {
+        const x = this.doorX(i);
+        g.rect(x, 106, 28, 36, PALETTE.K); g.rect(x + 1, 107, 26, 35, '#603C22'); for (let k = 0; k < 4; k++) g.rect(x + 3 + k * 6, 107, 1, 35, '#96643A'); g.rect(x + 21, 124, 2, 2, PALETTE.G);
+        if (d.val !== undefined) { panel(x + 4, 112, 20, 14, '#141428'); if (rep === 'concrete' && d.val <= 9) dots(d.val, x + 6, 114, 5, PALETTE.S, 4, 3); else numC(d.val, x + 14, 116, PALETTE.W, 1); }
+      });
+    }
+    knightAt(6);
+  },
+});
+
+/* ---- 9. Heraldry Forge: partition and compose a shield ---- */
+// Shield shares are rectangles in an 88 x 72 field. An 'equal' cut makes equal shares; the 'u' cuts are visibly unequal.
+const SW = 88, SH = 72, SHX = 134, SHY = 34;
+const CUTS = {
+  none: { r: [[0, 0, 88, 72]], eq: true }, v2: { r: [[0, 0, 44, 72], [44, 0, 44, 72]], eq: true }, h2: { r: [[0, 0, 88, 36], [0, 36, 88, 36]], eq: true },
+  q4: { r: [[0, 0, 44, 36], [44, 0, 44, 36], [0, 36, 44, 36], [44, 36, 44, 36]], eq: true }, v4: { r: [[0, 0, 22, 72], [22, 0, 22, 72], [44, 0, 22, 72], [66, 0, 22, 72]], eq: true },
+  v3: { r: [[0, 0, 29, 72], [29, 0, 30, 72], [59, 0, 29, 72]], eq: true }, h3: { r: [[0, 0, 88, 24], [0, 24, 88, 24], [0, 48, 88, 24]], eq: true },
+  u2: { r: [[0, 0, 28, 72], [28, 0, 60, 72]], eq: false }, uh: { r: [[0, 0, 88, 20], [0, 20, 88, 52]], eq: false },
+};
+const TINCTS = ['#E64038', '#2E70E0', '#3CAA58', '#FFCE40'];
+function gridShares(R, C) { const o = []; for (let j = 0; j < R; j++) for (let i = 0; i < C; i++) o.push([Math.round(i * SW / C), Math.round(j * SH / R), Math.round((i + 1) * SW / C) - Math.round(i * SW / C), Math.round((j + 1) * SH / R) - Math.round(j * SH / R)]); return o; }
+function drawShares(ox, oy, s, shares, paints) {
+  g.rect(ox - 2, oy - 2, Math.round(SW * s) + 4, Math.round(SH * s) + 4, PALETTE.K);
+  shares.forEach(function (r, i) {
+    const x = ox + Math.round(r[0] * s), y = oy + Math.round(r[1] * s), w = Math.round(r[2] * s), h = Math.round(r[3] * s);
+    g.rect(x, y, w, h, PALETTE.K); g.rect(x + 1, y + 1, w - 2, h - 2, paints && paints[i] >= 0 ? TINCTS[paints[i]] : '#DCE6F4');
+  });
+}
+const Forge = defRoom({
+  id: 'forge', code: '1.G.A.1', perTask: 0, cut: 'none', paints: [], sel: -1, gR: 1, gC: 1,
+  make(r) {
+    const rng = this.rng; const mode = r === 1 ? 'same' : r === 2 ? 'compose' : r <= 5 ? 'divide' : r === 6 ? 'grid' : 'poly';
+    const tk = { mode: mode }; this.cut = 'none'; this.paints = [-1]; this.sel = -1; this.gR = 1; this.gC = 1;
+    if (mode === 'same') { const ks = shuffle(['tri', 'sq', 'rect', 'circ'], rng).slice(0, 3); tk.opts = ks.map((k, i) => ({ k: k, col: TINCTS[(i + rint(rng, 0, 3)) % 4], s: 10 + rint(rng, 0, 3) })); tk.want = rint(rng, 0, 2); tk.card = ks[tk.want]; }
+    else if (mode === 'compose') { tk.card = rng() < 0.5 ? 'sq' : 'rect'; const pairs = [['tri', 'tri'], ['sq', 'sq'], ['tri', 'sq']]; tk.opts = shuffle(pairs.map((p, i) => ({ p: p, ok: tk.card === 'sq' ? i === 0 : i === 1 })), rng); tk.want = tk.opts.findIndex(o => o.ok); }
+    else if (mode === 'poly') { const ks = shuffle(['tri', 'sq', 'pent', 'hex'], rng).slice(0, 3); tk.opts = ks.map((k, i) => ({ k: k, col: TINCTS[(i + 1) % 4], s: 11 })); tk.want = rint(rng, 0, 2); tk.n = SIDES[ks[tk.want]]; }
+    else if (mode === 'grid') { tk.R = rint(rng, 2, 3); tk.C = rint(rng, 2, 3); }
+    else {
+      const ns = r === 5 ? [2, 3, 4] : [2, 4], n = pick(rng, ns); tk.n = n; tk.c = rint(rng, 1, Math.min(2, n - 1)); tk.t = rint(rng, 0, 2);
+      tk.cuts = r === 3 ? ['v2', 'h2', 'q4', 'u2'] : r === 4 ? ['v2', 'q4', 'v4', 'uh', 'h2'] : ['v2', 'q4', 'v3', 'h3', 'u2', 'v4'];
+      tk.arr = pick(rng, tk.cuts.filter(c => CUTS[c].eq && CUTS[c].r.length === n));      // the card shows one equal division of n shares; any equal n-way cut is accepted
+      tk.tincts = [0, 1, 2];
+    }
+    return tk;
+  },
+  shares() { const t = this.tk; return t.mode === 'grid' ? gridShares(this.gR, this.gC) : CUTS[this.cut].r; },
+  buttons() {
+    const t = this.tk, bs = [];
+    if (t.mode === 'same' || t.mode === 'compose' || t.mode === 'poly') { t.opts.forEach((o, i) => bs.push({ id: 'o' + i, x: 60 + i * 74, y: 80, w: 64, h: 46 })); return bs; }
+    if (t.mode === 'grid') { bs.push({ id: 'addc', x: 100, y: 148, w: 36, h: 28 }, { id: 'addr', x: 142, y: 148, w: 36, h: 28 }, { id: 'clr', x: 184, y: 148, w: 36, h: 28 }); return bs; }
+    t.cuts.forEach((c, i) => bs.push({ id: 'cut_' + c, x: Math.round(160 - t.cuts.length * 17) + i * 34, y: 148, w: 32, h: 28 }));
+    t.tincts.forEach((k, i) => bs.push({ id: 't' + k, x: 236, y: 34 + i * 30, w: 40, h: 26 }));
+    this.shares().forEach((r, i) => bs.push({ id: 'sh' + i, x: SHX + r[0], y: SHY + r[1], w: r[2], h: r[3] }));
+    return bs;
+  },
+  press(id) {
+    const t = this.tk; this.ok();
+    if (t.mode === 'same' || t.mode === 'compose' || t.mode === 'poly') { if (+id.slice(1) === t.want) { this.solved(); this.burst(160, 100); } else this.miss(true); return; }
+    if (t.mode === 'grid') {
+      if (id === 'clr') { this.gR = 1; this.gC = 1; return; }
+      if (id === 'addc') this.gC++; else this.gR++;
+      if (this.gR === t.R && this.gC === t.C) { this.solved(); this.burst(180, 70); } else if (this.gR > t.R || this.gC > t.C) { this.miss(true); this.gR = 1; this.gC = 1; }
+      return;
+    }
+    if (id.slice(0, 4) === 'cut_') { this.cut = id.slice(4); this.paints = this.shares().map(() => -1); return; }
+    if (id[0] === 't') { this.sel = +id.slice(1); return; }
+    if (this.sel < 0) return;
+    const i = +id.slice(2); this.paints[i] = this.paints[i] === this.sel ? -1 : this.sel;
+    const n = this.paints.filter(p => p >= 0).length;
+    if (n === t.c) {
+      const good = CUTS[this.cut].eq && this.shares().length === t.n && this.paints.every(p => p < 0 || p === t.t);
+      if (good) { this.solved(); this.burst(180, 70); } else { this.miss(true); this.fx.push({ k: 'fizzle', t: 0, life: 30 }); this.paints = this.shares().map(() => -1); }
+    }
+  },
+  hint() {
+    const t = this.tk;
+    if (t.mode === 'same' || t.mode === 'compose' || t.mode === 'poly') return 'o' + t.want;
+    if (t.mode === 'grid') return this.gR > t.R || this.gC > t.C ? 'clr' : this.gC < t.C ? 'addc' : 'addr';
+    if (this.cut !== t.arr && !(CUTS[this.cut].eq && this.shares().length === t.n)) return 'cut_' + t.arr;
+    if (this.sel !== t.t) return 't' + t.t;
+    const bad = this.paints.findIndex(p => p >= 0 && p !== t.t); if (bad >= 0) return 'sh' + bad;
+    return 'sh' + this.paints.findIndex(p => p < 0);
+  },
+  scene() {
+    const t = this.tk, win = this.phase === 'win';
+    g.sprite(win && framesAt(3) % 2 ? 'bess.flare' : 'bess', 8, 142 - ART.bess.h);
+    panel(24, 28, 84, 72, '#F2E8C8');                                                           // the pattern card
+    const cardAt = (cx, cy) => { };
+    if (t.mode === 'same') drawShape(t.card, 66, 64, 18, PALETTE.s);
+    else if (t.mode === 'poly') { dots(t.n, 66 - Math.min(t.n, 3) * 2, 56, 3, PALETTE.K, 6, 5); }
+    else if (t.mode === 'compose') { const sh = shapePts(t.card, 66, 64, 22); fillPoly(shapePts(t.card, 66, 64, 23), PALETTE.K); fillPoly(sh, PALETTE.s); if (t.card === 'sq') pline(66 - 19, 64 + 19, 66 + 19, 64 - 19, PALETTE.K, 1); else g.rect(66, 64 - 12, 1, 24, PALETTE.K); }
+    else if (t.mode === 'grid') drawShares(44, 46, 0.5, gridShares(t.R, t.C), null);
+    else { const sh = CUTS[t.arr].r, ps = sh.map((r, i) => i < t.c ? t.t : -1); drawShares(44, 46, 0.5, sh, ps); }
+    if (t.mode === 'same' || t.mode === 'compose' || t.mode === 'poly') {
+      t.opts.forEach((o, i) => {
+        const cx = 60 + i * 74 + 32, cy = 103; panel(cx - 32, 80, 64, 46, '#303A56');
+        if (t.mode === 'compose') { drawShape(o.p[0], cx - 14, cy, 8, TINCTS[0]); drawShape(o.p[1], cx + 14, cy, 8, TINCTS[1]); } else drawShape(o.k, cx, cy, o.s, o.col);
+      });
+    } else {
+      drawShares(SHX, SHY, 1, this.shares(), t.mode === 'grid' ? null : this.paints);
+      if (t.mode === 'grid') {
+        [['addc', 100], ['addr', 142]].forEach(function (b, k) { panel(b[1], 148, 36, 28, '#303A56'); const cx = b[1] + 18; if (!k) { g.rect(cx - 8, 154, 4, 14, PALETTE.W); g.rect(cx - 2, 154, 4, 14, PALETTE.W); plus(cx + 4, 158, PALETTE.G); } else { g.rect(cx - 10, 154, 14, 3, PALETTE.W); g.rect(cx - 10, 160, 14, 3, PALETTE.W); plus(cx + 6, 157, PALETTE.G); } });
+        panel(184, 148, 36, 28, '#303A56'); pline(196, 162, 206, 162, PALETTE.W, 2); g.rect(196, 168, 12, 3, PALETTE.W);
+      } else {
+        t.tincts.forEach((k, i) => { panel(236, 34 + i * 30, 40, 26, this.sel === k ? PALETTE.G : '#303A56'); g.rect(242, 39 + i * 30, 28, 16, PALETTE.K); g.rect(243, 40 + i * 30, 26, 14, TINCTS[k]); });
+        t.cuts.forEach((c, i) => {
+          const x = Math.round(160 - t.cuts.length * 17) + i * 34; panel(x, 148, 32, 28, this.cut === c ? PALETTE.G : '#303A56');
+          const sh = CUTS[c].r, s = 0.25, ox = x + 5, oy = 154; g.rect(ox - 1, oy - 1, 23, 19, PALETTE.K); sh.forEach(function (r) { const rx = ox + Math.round(r[0] * s), ry = oy + Math.round(r[1] * s); g.rect(rx, ry, Math.round(r[2] * s) - 1, Math.round(r[3] * s) - 1, '#DCE6F4'); });
+        });
+        if (this.fx.some(f => f.k === 'fizzle')) { ctx.fillStyle = 'rgba(255,142,40,0.35)'; ctx.fillRect(SHX, SHY, SW, SH); }
+      }
+    }
+  },
+});
+
+const ROOM_MODULES = { combat: Combat, gate: Gate, stair: Stair, gallery: Gallery, clock: Clock, toll: Toll, armoury: Armoury, moat: Moat, forge: Forge, ledger: Ledger };            // rooms with a module; the rest stay as planked doors until M5/M6
 const roomDef = id => ROOM_DEFS.filter(r => r.id === id)[0];
 const doorCx = d => { const n = FLOOR_COUNT[d.floor]; return Math.round(W * (d.slot + 0.5) / n); };
 const doorBottom = d => FLOOR_TOP[d.floor] + 36;
@@ -1701,8 +2519,8 @@ const Game = {
     g.rect(x0 + 1, y0 + 10, 20, 2, PALETTE.d); g.rect(x0 + 1, y0 + 20, 20, 2, PALETTE.d);
     g.rect(x0 + 16, y0 + 15, 2, 2, PALETTE.G);
     if (open && built) { g.rect(x0 - 1, y0 + 2, 1, 26, PALETTE.G); g.rect(x0 + 22, y0 + 2, 1, 26, PALETTE.G); g.rect(x0 + 2, y0 - 1, 18, 1, PALETTE.G); }
-    // icon plaque above the door
-    const px = cx - 7, py = y0 - 16;
+    // icon plaque set into the door (keeps every floor band clear of the one above)
+    const px = cx - 7, py = y0 + 6;
     g.rect(px, py, 14, 14, PALETTE.K); g.rect(px + 1, py + 1, 12, 12, open && built ? '#4A5676' : '#303A56');
     ctx.save(); ctx.fillStyle = open && built ? PALETTE.G : '#566686';
     GLYPHS[d.icon].forEach(function (r, j) { for (let i = 0; i < 7; i++) if (r[i] === '#') ctx.fillRect(px + 4 + i - 0, py + 4 + j - 0, 1, 1); });
@@ -1863,9 +2681,11 @@ const Scenes = {
 };
 Scenes.sheet.hud = null;
 Scenes.game = {
-  get id() { return Game.mode === 'room' ? Combat.id + ' ' + Combat.phase : Game.mode; }, get standard() { return Game.mode === 'room' ? Combat.standard : Game.badgeCount() + ' badges'; },
-  get rung() { return Game.mode === 'room' ? Combat.rung + ' hp' + Combat.hearts + ' g' + (Combat.gi + 1) + ' r' + (Combat.golem ? Combat.golem.rung : '-') + ' A' + (Combat.golem ? Combat.golem.A : '-') : '-'; },
-  get repr() { return Game.mode === 'room' ? Combat.repr : '-'; }, draw() { Game.draw(); },
+  get cur() { return Game.mode === 'room' ? ROOM_MODULES[Save.data.lastRoom] : null; },
+  get id() { const c = this.cur; return c ? c.id + ' ' + c.phase + (c.sub ? '/' + c.sub : '') : Game.mode; },
+  get standard() { const c = this.cur; return c ? (c.standard || c.code) : Game.badgeCount() + ' badges'; },
+  get rung() { const c = this.cur; if (!c) return '-'; return c === Combat ? Combat.rung + ' hp' + Combat.hearts + ' g' + (Combat.gi + 1) + ' r' + (Combat.golem ? Combat.golem.rung : '-') + ' A' + (Combat.golem ? Combat.golem.A : '-') : (c.rung || 0) + ' hp' + c.hearts + ' t' + (c.ti + 1) + ' ok' + c.successes; },
+  get repr() { const c = this.cur; return c ? c.repr : '-'; }, draw() { Game.draw(); },
 };
 Scenes.combat = {
   get id() { return Combat.id + ' ' + Combat.phase; }, get standard() { return Combat.standard; },
@@ -1913,6 +2733,9 @@ function boot() {
       setNow(ms) { Game.nowOverride = ms; },
       step(n) { for (let i = 0; i < (n || 1); i++) { state.frame++; state.t++; if (state.scene === 'combat') Combat.update(); else if (state.scene === 'game') Game.update(); } draw(); },
       tap(x, y) { onTap(x, y); },
+      room() { return Game.mode === 'room' ? ROOM_MODULES[Save.data.lastRoom] : null; },
+      hint() { const r = this.room(); return r && r.hint && r.phase === 'play' ? r.hint() : null; },       // the next correct button id (tests only)
+      ROOMS: ROOM_MODULES,
     };
     document.addEventListener('keydown', function (e) { if (e.key >= '1' && e.key <= '8') { state.scene = 'combat'; Combat.init(+e.key); } });   // debug rung picker (fixed room)
   }
