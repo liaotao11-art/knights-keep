@@ -28,12 +28,16 @@ let fail = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); i
   // repr fading
   await p.evaluate(c => KK.setRung(c, 4), C); s = await sk(); ok(s.repr === 'mixed', 'rung 4 -> mixed');
   await p.evaluate(c => KK.setRung(c, 6), C); s = await sk(); ok(s.repr === 'symbolic', 'rung 6 -> symbolic');
-  // mastery needs 3 distinct days
+  // first badge in a room: 3 clean clears at the target, any day
   await p.evaluate(c => { KK.wipe(); KK.setRung(c, 3); }, C);
   const badges = () => p.evaluate(() => KK.Save.data.badges.slice());
-  for (let i = 0; i < 6; i++) await rec(true, T0); ok(!(await badges()).length, 'no badge from one day of clears');
-  await rec(true, T0 + DAY); ok(!(await badges()).length, 'no badge on two days');
-  await rec(true, T0 + 2 * DAY); const bd = await badges(); ok(bd.length >= 1, 'badge on the third distinct day: ' + bd);
+  await rec(true, T0); await rec(true, T0); ok(!(await badges()).length, 'no first badge after 2 clears');
+  await rec(true, T0); ok((await badges()).indexOf('breaker-of-stone') >= 0, 'first badge after 3 clean clears on one day');
+  // later badge (sword-of-twenty, rung 6) stays strict: 5 clean on 3 distinct days
+  await p.evaluate(c => { KK.setRung(c, 6); }, C);
+  for (let i = 0; i < 6; i++) await rec(true, T0); ok((await badges()).indexOf('sword-of-twenty') < 0, 'no later badge from one day of clears');
+  await rec(true, T0 + DAY); ok((await badges()).indexOf('sword-of-twenty') < 0, 'no later badge on two days');
+  await rec(true, T0 + 2 * DAY); ok((await badges()).indexOf('sword-of-twenty') >= 0, 'later badge on the third distinct day');
   // save round trip, corrupt, unknown, missing
   const rt = await p.evaluate(() => { KK.Save.persist(); const raw = localStorage.getItem('knights-keep-v1'); return raw && JSON.parse(raw).v; });
   ok(rt === 1, 'saved under knights-keep-v1');

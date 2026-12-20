@@ -1155,7 +1155,9 @@ const Skills = {
         r.lateFails = 0;
       } else if (r.masteredOn !== null && ++r.lateFails >= 2) r.reactivated = true;     // two slips after mastery: back in rotation, badge stays
         // mastery: rung at or above target, five clean clears at or above it, on at least three different days
-      if (r.masteredOn === null && own.rung >= c.target && r.targetClean >= 5 && r.targetDays.length >= 3) {
+      // the first badge of each room comes quickly (3 clean clears, any day) so floors open in a session or two; later ones stay strict
+      const first = CURRICULUM.every(function (x) { return x.room !== c.room || x.target >= c.target; });
+      if (r.masteredOn === null && own.rung >= c.target && (first ? r.targetClean >= 3 : (r.targetClean >= 5 && r.targetDays.length >= 3))) {
         r.masteredOn = now; if (Save.data.badges.indexOf(c.badge) < 0) { Save.data.badges.push(c.badge); ev.badges.push(c.badge); }
       }
     });
@@ -2846,7 +2848,8 @@ const Parent = {
     box.appendChild(tog('Sound muted', S.mute, () => { S.mute = !S.mute; Sfx.setMute(S.mute); }));
     box.appendChild(tog('Narration', S.narrate, () => { S.narrate = !S.narrate; }));
     box.appendChild(tog('Speed seal', S.speedSeal, () => { S.speedSeal = !S.speedSeal; }));
-    box.appendChild(h('')); box.appendChild(this.btn('Copy save to clipboard', () => Parent.exportSave()));
+    box.appendChild(h('')); box.appendChild(this.btn('Testing: award the next badge', () => { const id = BADGE_ORDER.filter(x => Save.data.badges.indexOf(x) < 0)[0], m = document.getElementById('parent-msg'); if (id) { Game.silentBadge(id); if (m) m.textContent = 'Badge awarded: ' + Save.data.badges.length + ' of ' + BADGE_ORDER.length + '.'; } else if (m) m.textContent = 'All badges awarded.'; }));
+    box.appendChild(this.btn('Copy save to clipboard', () => Parent.exportSave()));
     const rs = this.btn(this.confirm ? 'Tap again to erase everything' : 'Reset all progress', () => { if (!Parent.confirm) { Parent.confirm = true; Parent.render(); return; } Parent.confirm = false; Save.wipe(Date.now()); Game.refreshArt(); Game.mode = 'map'; Parent.render(); }, this.confirm ? '#f99' : '#eee');
     box.appendChild(rs); const msg = h(''); msg.id = 'parent-msg'; box.appendChild(msg); el.appendChild(box);
   },
@@ -2902,6 +2905,11 @@ const Game = {
     if (ev && ev.badges.length) { this.queue = ev.badges.slice(); this.refreshArt(); this.startBadge(); } else this.toMap();
   },
   startBadge() { this.mode = 'badge'; this.bt = 0; this.sealT = 0; },
+  silentBadge(id) {                                   // parent testing button: award with no scene
+    if (BADGE_ORDER.indexOf(id) < 0 || Save.data.badges.indexOf(id) >= 0) return;
+    Save.data.badges.push(id); const c = CURRICULUM.filter(x => x.badge === id)[0]; Save.data.skills[c.code].masteredOn = this.now();
+    this.refreshArt(); Save.persist();
+  },
   grantBadge(id) {                                    // debug hook: award without the mastery conditions
     if (BADGE_ORDER.indexOf(id) < 0 || Save.data.badges.indexOf(id) >= 0) return;
     Save.data.badges.push(id); const c = CURRICULUM.filter(x => x.badge === id)[0]; Save.data.skills[c.code].masteredOn = this.now();
