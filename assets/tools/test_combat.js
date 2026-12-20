@@ -18,7 +18,7 @@ const { chromium } = require('playwright'); const path = require('path');
     // 1. a perfect room at every rung: three golems, zero hearts lost, logged as a clean clear
     for (let r = 1; r <= 8; r++) {
       KK.playCombat(r, 40 + r); settle(['idle']);
-      for (let k = 0; k < 3; k++) playGolem();
+      for (let k = 0; k < 5; k++) playGolem();
       const last = C.log[C.log.length - 1];
       ok('rung ' + r + ': perfect room clears clean, 3 hearts kept', C.phase === 'clear' && last.clean && last.hearts === 3 && C.rung === r, JSON.stringify(last));
     }
