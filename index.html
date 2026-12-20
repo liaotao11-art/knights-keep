@@ -1058,7 +1058,7 @@ const Save = {
   },
   fresh(now) {
     const d = { v: 1, created: now || Date.now(), settings: { mute: false, narrate: true, speedSeal: false }, badges: [],
-                dragon: { defeated: false, attempts: 0, bestPhase: 0 }, rooms: { combat: { visits: 0, demoSeen: 0 } },
+                dragon: { defeated: false, attempts: 0, bestPhase: 0, wins: 0 }, rooms: { combat: { visits: 0, demoSeen: 0 } },
                 skills: {}, roomsPlayed: 0, lastRoom: null };
     CURRICULUM.forEach(function (c) { d.skills[c.code] = Save.newSkill(c.code); });
     return d;
@@ -1069,7 +1069,7 @@ const Save = {
     const st = raw.settings || {};
     d.settings = { mute: !!st.mute, narrate: st.narrate !== false, speedSeal: !!st.speedSeal };
     d.badges = Array.isArray(raw.badges) ? raw.badges.filter((b, i, a) => BADGE_ORDER.indexOf(b) >= 0 && a.indexOf(b) === i) : [];
-    const dr = raw.dragon || {}; d.dragon = { defeated: !!dr.defeated, attempts: num(dr.attempts, 0, 1e6, 0), bestPhase: num(dr.bestPhase, 0, 3, 0) };
+    const dr = raw.dragon || {}; d.dragon = { defeated: !!dr.defeated, attempts: num(dr.attempts, 0, 1e6, 0), bestPhase: num(dr.bestPhase, 0, 3, 0), wins: num(dr.wins, 0, 1e6, 0) };
     d.roomsPlayed = num(raw.roomsPlayed, 0, 1e9, 0); d.lastRoom = typeof raw.lastRoom === 'string' ? raw.lastRoom : null;
     const rm = raw.rooms && typeof raw.rooms === 'object' ? raw.rooms : {};
     Object.keys(rm).forEach(function (k) { if (rm[k] && typeof rm[k] === 'object') d.rooms[k] = { visits: num(rm[k].visits, 0, 1e9, 0), demoSeen: num(rm[k].demoSeen, 0, 1e9, 0) }; });
@@ -1501,6 +1501,7 @@ const Combat = {
     for (let i = 0; i < 3; i++) g.sprite(i < this.hearts ? 'heart_full' : 'heart_empty', 7 + i * 9, 7 + (this.heartShake > 0 && i === this.hearts ? (this.heartShake % 4 < 2 ? -1 : 1) : 0));
     g.sprite('shield' + litQuarters(Save.data.badges.length), 43, 3);
     Save.data.badges.slice(-2).forEach(function (id, i) { g.sprite('bg_' + id, 63 + i * 16, 3); });
+    drawCrest(83, 8);
     if (!this.fixed) {                                                    // exit: a small door, 26 x 24 hit box
       g.rect(205, 5, 16, 14, PALETTE.K); g.rect(206, 6, 14, 12, '#96643A'); g.rect(208, 8, 10, 10, '#603C22'); g.rect(216, 12, 2, 2, PALETTE.G);
     }
@@ -1739,6 +1740,7 @@ const RoomBase = {
     if (this.hasHearts) for (let i = 0; i < 3; i++) g.sprite(i < this.hearts ? 'heart_full' : 'heart_empty', 7 + i * 9, 7 + (this.heartShake > 0 && i === this.hearts ? (this.heartShake % 4 < 2 ? -1 : 1) : 0));
     g.sprite('shield' + litQuarters(Save.data.badges.length), 43, 3);
     Save.data.badges.slice(-2).forEach(function (id, i) { g.sprite('bg_' + id, 63 + i * 16, 3); });
+    drawCrest(83, 8);
     g.rect(205, 5, 16, 14, PALETTE.K); g.rect(206, 6, 14, 12, '#96643A'); g.rect(208, 8, 10, 10, '#603C22'); g.rect(216, 12, 2, 2, PALETTE.G);
   },
   arrow() {
@@ -1753,7 +1755,7 @@ const RoomBase = {
     if (this.fade > 0) { ctx.fillStyle = 'rgba(14,13,26,' + this.fade + ')'; ctx.fillRect(0, 0, W, H); }
   },
 };
-function defRoom(p) { return Object.assign(Object.create(RoomBase), p); }
+function defRoom(p) { return Object.create(RoomBase, Object.getOwnPropertyDescriptors(p)); }
 function knightAt(x, anim) { g.sprite(anim || (framesAt(2) % 2 ? 'knight.idle2' : 'knight'), x, 115); }
 
 /* ---- 2. Counterweight Gate: balance a scale ---- */
@@ -2439,7 +2441,207 @@ const Forge = defRoom({
   },
 });
 
-const ROOM_MODULES = { combat: Combat, gate: Gate, stair: Stair, gallery: Gallery, clock: Clock, toll: Toll, armoury: Armoury, moat: Moat, forge: Forge, ledger: Ledger };            // rooms with a module; the rest stay as planked doors until M5/M6
+/* ============================== THE DRAGON (M6) ==================================== */
+// Cinderhoard the Reckoner, in three phases that each use a skill the child already owns. Nothing is timed: the dragon
+// waits. Hearts work as everywhere: running out restarts the current phase, never the fight; cleared phases stay cleared
+// for the rest of the session, until a victory (then the next fight starts from Scales, one level up).
+function drawCrest(x, y) {                          // the dragon crest, earned once, kept on the HUD
+  if (!Save.data || !Save.data.dragon.defeated) return;
+  GLYPHS.flame.forEach(function (r, j) { for (let i = 0; i < 7; i++) if (r[i] === '#') { g.rect(x + i, y + j, 1, 1, PALETTE.K); } });
+  GLYPHS.flame.forEach(function (r, j) { for (let i = 0; i < 7; i++) if (r[i] === '#') g.rect(x + i, y + j - 1, 1, 1, i % 2 ? PALETTE.O : PALETTE.G); });
+}
+const DRAGON_X = 232, DRAGON_Y = 90;
+const Dragon = defRoom({
+  id: 'dragon', code: null, standard: '2.NBT.B.7', perTask: 0, taskCount: 3,
+  done: [false, false, false], ph: 0, sub: 'pick', level: 0, stage: 0,
+  get repr() { return 'symbolic'; },
+  begin() {
+    this.rng = makeRng(DEBUG && params.get('seed') ? +params.get('seed') + 99 : (Math.random() * 4294967296) >>> 0);
+    const d = Save.data.dragon; d.attempts++; this.level = Math.min(3, d.wins || 0); this.events = null; this.successes = 0; this.taskLog = []; this.tk = { miss: 0 };
+    if (this.done.every(Boolean)) this.done = [false, false, false];
+    this.ph = this.done.indexOf(false); this.hearts = 3; this.fade = 0; this.fx = []; this.startPhase(); Save.persist();
+  },
+  get ti() { return this.ph; },
+  startPhase() {
+    const r = this.rng, L = this.level; this.hearts = 3; this.phase = 'play'; this.pt = 0; this.sub = 'pick'; this.tk = { miss: 0 }; this.fx = [];
+    if (this.ph === 0) {                                                // Scales
+      const dg = () => rint(r, 1, L >= 1 ? 4 : 3); this.H0 = this.H = dg() * 100 + dg() * 10 + dg(); this.load = []; this.fails = 0; this.scaffold = false; this.slide = 0;
+    } else if (this.ph === 1) {                                         // Breath
+      const rounds = [5, 10, pick(r, L >= 1 ? [3, 2] : [2])]; this.rounds = rounds; this.round = 0; this.dodges = 0; this.ks = rint(r, 0, 19); this.hop = null; this.setRound();
+    } else {                                                            // The hoard
+      const kinds = L >= 1 ? [1, 5, 10, 25, 100] : [1, 5, 10, 25]; let sol, price, tries = 0;
+      do { sol = []; const k = rint(r, 3, 4); sol.push(1); for (let i = 1; i < k; i++) sol.push(pick(r, kinds.filter(c => c > 1))); price = sol.reduce((a, b) => a + b, 0); }
+      while (++tries < 300 && (L >= 1 ? price < 101 || price > 199 : price < 41 || price > 99));
+      this.vault = { price: price, left: price, sol: sol, coins: [], purse: { 1: 5, 5: 3, 10: 3, 25: 3, 100: 2 }, kinds: kinds };
+    }
+  },
+  setRound() { const m = this.rounds[this.round]; this.seq = []; for (let v = m; v <= 20; v += m) this.seq.push(v); this.show = m === 5 ? 2 : m === 10 ? 1 : 3; },
+  hid() { return this.H; },
+  total() { return this.load.reduce((a, d) => a + d, 0); },
+  buttons() {
+    if (this.sub !== 'pick' && !(this.ph === 1 && this.sub === 'pick')) return []; const bs = [];
+    if (this.ph === 0) {
+      [['sh', 10], ['st', 54], ['so', 98]].forEach(b => bs.push({ id: b[0], x: b[1], y: 100, w: 40, h: 34 }));
+      if (this.load.length) { bs.push({ id: 'back', x: 142, y: 100, w: 30, h: 34 }); bs.push({ id: 'dragon', x: DRAGON_X, y: DRAGON_Y, w: 85, h: 52 }); }
+    } else if (this.ph === 1) {
+      for (let i = 0; i < 20; i++) bs.push({ id: 's' + i, x: 6 + (i % 10) * 22, y: i < 10 ? 58 : 116, w: 22, h: 22 });
+      bs.push({ id: 'dragon', x: DRAGON_X, y: DRAGON_Y, w: 85, h: 52 });
+    } else {
+      const v = this.vault; v.kinds.forEach((k, i) => { if (v.purse[k] - v.coins.filter(c => c === k).length > 0) bs.push({ id: 'c' + k, x: 6 + i * 38, y: 100, w: 36, h: 34 }); });
+      if (v.coins.length) bs.push({ id: 'clr', x: 6 + v.kinds.length * 38, y: 100, w: 28, h: 34 });
+    }
+    return bs;
+  },
+  press(id) {
+    this.ok();
+    if (this.ph === 0) {
+      if (id === 'back') { this.load.pop(); return; }
+      if (id === 'dragon') { this.sub = 'strike'; this.pt = 0; return; }
+      if (this.load.length < 20) this.load.push(id === 'sh' ? 100 : id === 'st' ? 10 : 1);
+    } else if (this.ph === 1) {
+      if (id === 'dragon') { this.sub = 'breathe'; this.pt = 0; return; }
+      const i = +id.slice(1); if (i === this.ks) return; this.hop = { from: this.ks, to: i, p: 0 }; this.sub = 'hop'; this.pt = 0;
+    } else {
+      const v = this.vault;
+      if (id === 'clr') { v.coins = []; v.left = v.price; return; }
+      const c = +id.slice(1);
+      if (c > v.left) { this.fx.push({ k: 'bounce', t: 0, life: 20, c: c }); return; }       // too big for the lock: it comes straight back out
+      v.coins.push(c); v.left -= c;
+      if (v.left === 0) { this.solved(); this.burst(270, 90); }
+    }
+  },
+  hint() {
+    if (this.sub !== 'pick') return null;
+    if (this.ph === 0) {
+      const dg = [Math.floor(this.H / 100), Math.floor(this.H / 10) % 10, this.H % 10], have = [100, 10, 1].map(u => this.load.filter(x => x === u).length), T = this.total();
+      if (T === this.H) return 'dragon';
+      for (let i = 0; i < 3; i++) if (have[i] > dg[i]) return 'back';
+      for (let i = 0; i < 3; i++) if (have[i] < dg[i]) return ['sh', 'st', 'so'][i];
+    } else if (this.ph === 1) {
+      if (this.seq.indexOf(this.ks + 1) >= 0) { for (let i = 0; i < 20; i++) if (this.seq.indexOf(i + 1) < 0) return 's' + i; }
+      return 'dragon';
+    } else {
+      const v = this.vault, need = v.sol.slice(); for (const c of v.coins) { const i = need.indexOf(c); if (i < 0) return 'clr'; need.splice(i, 1); }
+      return 'c' + need[0];
+    }
+  },
+  tick() {
+    const f = this;
+    if (this.ph === 0) {
+      if (this.sub === 'strike' && this.pt === 26) {
+        const T = this.total(); this.load = [];
+        if (T === this.H) { this.solved(); this.burst(270, 100); this.sub = 'done'; }
+        else if (T > this.H) { this.fails++; this.fx.push({ k: 'clang', t: 0, life: 20 }); this.miss(true); this.sub = 'pick'; }
+        else { this.fails++; this.sub = 'regen'; this.pt = 0; }                                   // an undershoot only feeds the hide: it regrows by ten
+      } else if (this.sub === 'regen' && this.pt >= 34) {
+        this.H += 10; if (this.H > 500) { this.H = this.H0; this.sub = 'roar'; this.pt = 0; } else this.sub = 'pick';
+      } else if (this.sub === 'roar' && this.pt >= 40) this.sub = 'pick';
+      if (this.fails >= 3) this.scaffold = true;
+    } else if (this.ph === 1) {
+      if (this.sub === 'hop') { this.hop.p++; if (this.hop.p >= 14) { this.ks = this.hop.to; this.hop = null; this.sub = 'pick'; } }
+      else if (this.sub === 'breathe' && this.pt === 50) {
+        if (this.seq.indexOf(this.ks + 1) >= 0) { this.miss(true); this.fx.push({ k: 'hit', t: 0, life: 20 }); this.sub = 'pick'; }
+        else { this.dodges++; if (this.dodges >= 3) { this.solved(); this.sub = 'done'; this.burst(270, 100); } else { this.round++; this.setRound(); this.sub = 'pick'; } }
+      }
+    }
+  },
+  update() {
+    this.pt++; if (this.heartShake > 0) this.heartShake--; this.fx = this.fx.filter(q => ++q.t < (q.life || 40));
+    if (this.phase === 'play' || this.phase === 'win') this.tick();
+    if (this.phase === 'win' && this.pt >= 54) {
+      this.done[this.ph] = true; const d = Save.data.dragon; d.bestPhase = Math.max(d.bestPhase, this.done.filter(Boolean).length); Save.persist();
+      if (this.done.every(Boolean)) this.victory(); else { this.ph = this.done.indexOf(false); this.startPhase(); }
+    } else if (this.phase === 'reset') { this.fade = Math.min(1, this.pt / 25); if (this.pt >= 30) { this.startPhase(); this.fade = 1; } }
+    else if (this.fade > 0) this.fade = Math.max(0, this.fade - 0.04);
+  },
+  victory() {
+    const d = Save.data.dragon; d.defeated = true; d.wins = (d.wins || 0) + 1; this.done = [false, false, false];
+    this.events = { promoted: false, demoted: false, badges: [], from: 0, to: 0 }; Save.persist(); this.phase = 'clear'; this.pt = 0;
+  },
+  // ---- drawing ----
+  drawDragon(dy, smoke) {
+    const f2 = framesAt(2), f3 = framesAt(3);
+    g.sprite('cinderhoard', DRAGON_X, dy); g.part('cinderhoard.claw', DRAGON_X, dy, 0, f2 % 2 ? -1 : 0);
+    if (smoke !== false) g.part(f3 % 2 ? 'cinderhoard.smoke1' : 'cinderhoard.smoke0', DRAGON_X, dy);
+  },
+  hudExtra() { this.done.forEach((d, i) => { if (d) { g.rect(100 + i * 12, 8, 8, 8, PALETTE.K); g.rect(101 + i * 12, 9, 6, 6, PALETTE.G); } }); },
+  hud() { RoomBase.hud.call(this); this.hudExtra(); },
+  scene() {
+    if (this.phase === 'clear') return this.victoryScene();
+    const P = this.ph, S = this.sub;
+    if (P === 0) this.scales(); else if (P === 1) this.breath(); else this.hoard();
+  },
+  stoneIcon(k, x, y) {                              // a hundred-, ten- or one-stone, 100 / 10 / 1 at 1x
+    if (k === 100) { g.rect(x, y, 14, 14, PALETTE.K); g.rect(x + 1, y + 1, 12, 12, PALETTE.G); g.rect(x + 1, y + 1, 12, 2, PALETTE.Y); }
+    else if (k === 10) { g.rect(x + 3, y - 2, 8, 18, PALETTE.K); g.rect(x + 4, y - 1, 6, 16, PALETTE.s); g.rect(x + 4, y - 1, 2, 16, PALETTE.S); }
+    else { g.rect(x + 4, y + 3, 7, 7, PALETTE.K); g.rect(x + 5, y + 4, 5, 5, PALETTE.L); }
+  },
+  scales() {
+    const S = this.sub, shake = S === 'roar' ? (framesAt(20) % 2 ? 2 : -2) : 0;
+    this.drawDragon(DRAGON_Y + (S === 'roar' ? -2 : 0));
+    drawPlaque(DRAGON_X + 43, DRAGON_Y + 28, this.H);
+    // the hide value, large; after three failed attempts it splits into hundreds, tens and ones for good
+    panel(226 + shake, 26, 92, 58, '#141428');
+    if (!this.scaffold) { numC(this.H, 272 + shake, 36, PALETTE.W, 3); }
+    else {
+      const d = [Math.floor(this.H / 100), Math.floor(this.H / 10) % 10, this.H % 10];
+      d.forEach((n, i) => {
+        const cx = 241 + i * 30; g.rect(cx - 12, 29, 25, 52, '#303A56'); numC(n, cx, 31, PALETTE.W, 1);
+        for (let k = 0; k < n; k++) { if (i === 0) g.rect(cx - 5 + (k % 2) * 7, 40 + ((k / 2) | 0) * 7, 6, 6, PALETTE.G); else if (i === 1) g.rect(cx - 9 + k * 3, 40, 2, 38, PALETTE.s); else g.rect(cx - 8 + (k % 5) * 4, 40 + ((k / 5) | 0) * 4, 3, 3, PALETTE.L); }
+      });
+    }
+    if (S === 'regen') { const p = Math.min(1, this.pt / 30); this.stoneIcon(10, 250 + Math.round(p * 18), 10 + Math.round(p * 20)); }
+    // the strike being built: stones in a tray, then carried to the dragon
+    panel(8, 52, 196, 44, '#141428'); let x = 14;
+    [100, 10, 1].forEach(u => { this.load.filter(q => q === u).forEach(() => { this.stoneIcon(u, x, 62); x += u === 100 ? 16 : u === 10 ? 12 : 8; }); x += 4; });
+    [['sh', 10, 100], ['st', 54, 10], ['so', 98, 1]].forEach(b => { panel(b[1], 100, 40, 34, '#603C22'); this.stoneIcon(b[2], b[1] + 12, 108); g.text(b[2], b[1] + 20 - (b[2] === 100 ? 5 : b[2] === 10 ? 3 : 0), 124, PALETTE.W, 1); });
+    if (this.load.length) { panel(142, 100, 30, 34, '#303A56'); pline(150, 117, 164, 117, PALETTE.W, 2); pline(150, 117, 154, 113, PALETTE.W, 2); pline(150, 117, 154, 121, PALETTE.W, 2); }
+    let kx = 190; if (S === 'strike') kx += Math.round(Math.sin(Math.min(1, this.pt / 26) * Math.PI) * 22);
+    g.sprite(S === 'strike' ? 'knight.strike' : 'knight', kx, 115);
+  },
+  breath() {
+    const S = this.sub, seqSet = this.seq;
+    this.drawDragon(DRAGON_Y);
+    for (let i = 0; i < 20; i++) {
+      const x = 6 + (i % 10) * 22, y = i < 10 ? 58 : 116, n = i + 1, ti = seqSet.indexOf(n), lit = ti >= 0 && ti < this.show && (framesAt(3) % (this.show + 2)) === ti;
+      g.rect(x, y, 22, 22, PALETTE.K); g.rect(x + 1, y + 1, 20, 20, lit ? PALETTE.G : '#647298'); g.rect(x + 1, y + 1, 20, 2, lit ? PALETTE.Y : PALETTE.L);
+      numC(n, x + 11, y + 8, lit ? PALETTE.K : PALETTE.W, 1);
+      if (S === 'breathe' && ti >= 0) { const p = this.pt; if (p > ti * 2 && p < 46) { g.sprite(framesAt(8) % 2 ? 'flame1' : 'flame0', x + 5, y - 4); g.rect(x + 1, y + 1, 20, 20, 'rgba(230,64,56,0.55)'.length ? PALETTE.R : PALETTE.R); g.rect(x + 3, y + 3, 16, 16, PALETTE.O); numC(n, x + 11, y + 8, PALETTE.K, 1); } }
+    }
+    const row = this.ks < 10 ? 58 : 116, kxs = 6 + (this.ks % 10) * 22; let kx = kxs, ky = row - 27;
+    if (this.hop) { const t = this.hop, a = 6 + (t.from % 10) * 22, b = 6 + (t.to % 10) * 22, ra = t.from < 10 ? 58 : 116, rb = t.to < 10 ? 58 : 116, p = t.p / 14; kx = a + (b - a) * p; ky = ra + (rb - ra) * p - 27 - Math.sin(p * Math.PI) * 12; }
+    g.sprite(this.fx.some(q => q.k === 'hit') && framesAt(10) % 2 ? 'knight.white' : S === 'hop' ? 'knight.walk' : 'knight', Math.round(kx), Math.round(ky) - 0);
+    for (let i = 0; i < this.dodges; i++) { g.rect(236 + i * 12, 30, 8, 8, PALETTE.K); g.rect(237 + i * 12, 31, 6, 6, PALETTE.G); }
+  },
+  hoard() {
+    const v = this.vault, open = this.phase === 'win';
+    g.rect(224, 44, 84, 98, PALETTE.K); g.rect(226, 46, 80, 96, open ? '#141428' : '#566686');
+    if (!open) { for (let i = 0; i < 4; i++) g.rect(230 + i * 20, 46, 3, 96, PALETTE.d); g.rect(226, 80, 80, 3, PALETTE.s); }
+    panel(230, 52, 68, 24, '#141428'); priceTag(v.left, 236, 56, 'symbolic', v.price > 100 ? 8 : 7);
+    let hx = 244; v.coins.slice(0, 8).forEach(c => { coinFace(c, hx, 100, false); hx += 6; });
+    v.kinds.forEach((k, i) => {
+      const left = v.purse[k] - v.coins.filter(c => c === k).length, x = 6 + i * 38; panel(x, 100, 36, 34, left > 0 ? '#603C22' : '#303A56'); if (left > 0) coinFace(k, x + 18, 112, false);
+      for (let j = 0; j < left; j++) g.rect(x + 4 + j * 6, 124, 5, 3, COINS[k].c);
+    });
+    for (const f of this.fx) if (f.k === 'bounce') { const p = f.t / 20; coinFace(f.c, 150 + Math.round(p * 50), 100 - Math.round(Math.sin(p * Math.PI) * 24), false); }
+    if (v.coins.length) { const x = 6 + v.kinds.length * 38; panel(x, 100, 28, 34, '#303A56'); pline(x + 20, 112, x + 8, 112, PALETTE.W, 2); pline(x + 8, 112, x + 12, 108, PALETTE.W, 2); pline(x + 8, 112, x + 12, 116, PALETTE.W, 2); g.rect(x + 8, 120, 12, 3, PALETTE.W); }
+    knightAt(196);
+  },
+  victoryScene() {
+    const t = this.pt;
+    g.rect(224, 44, 84, 98, PALETTE.K); g.rect(226, 46, 80, 96, '#141428');                  // the vault, open on the treasure
+    const n = Math.min(36, Math.floor(t / 3));
+    for (let i = 0; i < n; i++) g.sprite('coin' + ((i + framesAt(6)) % 4), 14 + (i % 18) * 9, 128 - ((i / 18) | 0) * 9 + ((i * 7) % 3));
+    for (let i = 0; i < Math.min(8, n); i++) g.sprite('coin' + ((i + framesAt(6)) % 4), 232 + (i % 4) * 16, 110 - ((i / 4) | 0) * 14);
+    g.sprite('cinderhoard', 6, 90); g.part('cinderhoard.claw', 6, 90, 0, framesAt(2) % 2 ? -1 : 0); g.part(framesAt(3) % 2 ? 'cinderhoard.smoke1' : 'cinderhoard.smoke0', 6, 90);   // he curls up on what is left of his hoard
+    const sh = ART.shield4; if (sh) ctx.drawImage(sh.c, 130, 46, 42, 48);                    // the shield, every quartering lit
+    GLYPHS.flame.forEach(function (r, j) { for (let i = 0; i < 7; i++) if (r[i] === '#') { g.rect(143 + i * 2 - 1, 27 + j * 2 - 1, 4, 4, PALETTE.K); } });
+    GLYPHS.flame.forEach(function (r, j) { for (let i = 0; i < 7; i++) if (r[i] === '#') g.rect(143 + i * 2, 27 + j * 2, 2, 2, i % 2 ? PALETTE.O : PALETTE.G); });
+    g.sprite('knight', 190, 115);
+  },
+});
+
+const ROOM_MODULES = { combat: Combat, gate: Gate, stair: Stair, gallery: Gallery, clock: Clock, toll: Toll, armoury: Armoury, moat: Moat, forge: Forge, ledger: Ledger, dragon: Dragon };            // rooms with a module; the rest stay as planked doors until M5/M6
 const roomDef = id => ROOM_DEFS.filter(r => r.id === id)[0];
 const doorCx = d => { const n = FLOOR_COUNT[d.floor]; return Math.round(W * (d.slot + 0.5) / n); };
 const doorBottom = d => FLOOR_TOP[d.floor] + 36;
@@ -2508,6 +2710,7 @@ const Game = {
     g.sprite('shield' + litQuarters(this.badgeCount()), 7, 3);                // the shield: tap for the full set
     const b = Save.data.badges.slice(-2);                                      // the two most recent quarterings
     b.forEach(function (id, i) { g.sprite('bg_' + id, 28 + i * 16, 3); });
+    drawCrest(64, 8);
   },
   drawDoor(d, nudged) {
     const cx = doorCx(d), by = doorBottom(d), open = this.roomOpen(d.id), built = this.roomBuilt(d.id), x0 = cx - 11, y0 = by - 28;
