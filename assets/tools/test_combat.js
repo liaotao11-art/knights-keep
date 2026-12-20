@@ -17,7 +17,7 @@ const { chromium } = require('playwright'); const path = require('path');
 
     // 1. a perfect room at every rung: three golems, zero hearts lost, logged as a clean clear
     for (let r = 1; r <= 8; r++) {
-      KK.setRung(r, 40 + r); settle(['idle']);
+      KK.playCombat(r, 40 + r); settle(['idle']);
       for (let k = 0; k < 3; k++) playGolem();
       const last = C.log[C.log.length - 1];
       ok('rung ' + r + ': perfect room clears clean, 3 hearts kept', C.phase === 'clear' && last.clean && last.hearts === 3 && C.rung === r, JSON.stringify(last));
@@ -29,18 +29,18 @@ const { chromium } = require('playwright'); const path = require('path');
     for (let r = 1; r <= 3; r++) {
       let bad = 0, refused = 0;
       for (let s = 0; s < 40; s++) {
-        KK.setRung(r, 100 + s); settle(['idle']);
+        KK.playCombat(r, 100 + s); settle(['idle']);
         for (let i = 0; i < 3; i++) { if (C.golem.lit[i]) continue; const before = lit(); tapRune(i); if (C.load() > C.golem.A) bad++; if (lit() === before) refused++; }
       }
       ok('rung ' + r + ': load never exceeds armour (' + refused + ' taps refused)', bad === 0, 'bad=' + bad);
     }
     // 4. overshoot at rung 5+: heart lost, golem unharmed, golem armour unchanged
-    KK.setRung(5, 9); settle(['idle']);
+    KK.playCombat(5, 9); settle(['idle']);
     { const G = C.golem; [0, 1, 2].forEach(tapRune); const T = C.load();
       if (T > G.A) { const A = G.A; tapGolem(); settle(['idle', 'clear']); ok('overshoot: -1 heart, armour unchanged, runes unlit', C.hearts === 2 && C.golem.A === A && lit() === 0 && C.golem.over === 1); }
       else ok('overshoot setup (all three <= A, skipped)', true); }
     // 5. first undershoot is free (legal decomposition); second costs a heart; armour reduces by the load
-    KK.setRung(5, 21); settle(['idle']);
+    KK.playCombat(5, 21); settle(['idle']);
     { const G = C.golem, A = G.A, v = G.runes.slice().sort((a, b) => a - b)[0], i = G.runes.indexOf(v);
       tapRune(i); tapGolem(); settle(['idle']);
       ok('undershoot: armour drops by the load, no heart lost yet', C.golem.A === A - v && C.hearts === 3 && C.golem.under === 1, 'A ' + A + ' -> ' + C.golem.A);
@@ -48,17 +48,17 @@ const { chromium } = require('playwright'); const path = require('path');
       const j = C.golem.runes.indexOf(Math.min.apply(null, C.golem.runes)), A2 = C.golem.A, v2 = C.golem.runes[j];
       if (v2 < A2) { tapRune(j); tapGolem(); settle(['idle']); ok('second undershoot costs a heart', C.hearts === 2, C.hearts); } }
     // 6. out of hearts: same room replays one rung lower with full hearts and never leaves the room
-    KK.setRung(5, 33); settle(['idle']);
+    KK.playCombat(5, 33); settle(['idle']);
     for (let n = 0; n < 12 && C.rung === 5; n++) { [0, 1, 2].forEach(i => { if (!C.golem.lit[i]) tapRune(i); }); tapGolem(); settle(['idle', 'clear']); if (C.phase === 'reset') settle(['enter']); }
     ok('zero hearts -> rung 4, full hearts, still in the room', C.rung === 4 && C.hearts === 3 && C.gi === 0 && C.log.some(l => l.reset), 'rung ' + C.rung + ' hearts ' + C.hearts);
-    KK.setRung(1, 5); settle(['idle']); C.hearts = 1; C.golem.under = 5;
+    KK.playCombat(1, 5); settle(['idle']); C.hearts = 1; C.golem.under = 5;
     { const i = C.golem.runes.indexOf(Math.min.apply(null, C.golem.runes)); if (C.golem.runes[i] < C.golem.A) { tapRune(i); tapGolem(); settle(['enter', 'idle']); } }
     ok('rung 1 floor: losing hearts at rung 1 stays at rung 1', C.rung === 1 && C.hearts === 3, 'rung ' + C.rung);
     // 7. clean-clear logic: an undershoot-twice golem makes the room not clean
-    KK.setRung(5, 77); settle(['idle']); C.clean = [true, true]; C.gi = 2;
+    KK.playCombat(5, 77); settle(['idle']); C.clean = [true, true]; C.gi = 2;
     { C.golem.under = 2; playGolem(); const l = C.log[C.log.length - 1]; ok('two undershoots on a golem: room is not a clean clear', l && l.clean === false, JSON.stringify(l)); }
     // 8. tap targets, measured: probe every internal pixel and take the extent of each hit area
-    { KK.setRung(5, 3); settle(['idle']);
+    { KK.playCombat(5, 3); settle(['idle']);
       const ext = (test) => { let x0 = 1e9, x1 = -1, y0 = 1e9, y1 = -1; for (let y = 0; y < 180; y++) for (let x = 0; x < 320; x++) if (test(x, y)) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } return [x1 - x0 + 1, y1 - y0 + 1]; };
       const small = [];
       for (let i = 0; i < 3; i++) { const [w, h] = ext((x, y) => C.hitRune(x, y) === i); if (Math.min(w, h) < 22) small.push('rune' + i + ' ' + w + 'x' + h); }

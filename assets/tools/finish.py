@@ -12,7 +12,9 @@ KNIGHT_PAL = {
  'K':'#1A162C','S':'#DCE6F4','s':'#98AAC6','d':'#566686','B':'#2E70E0','b':'#1A44A0',
  'R':'#E64038','r':'#A42020','G':'#FFCE40','g':'#CE9218','W':'#FFFFFF','n':'#8A5A32',
  # shield quarters get their own keys so play can start them pewter and light them per badge
- '1':'#FFCE40','2':'#3CAA58','3':'#E64038','4':'#2E70E0','v':'#1F7A3C'}
+ '1':'#FFCE40','2':'#3CAA58','3':'#E64038','4':'#2E70E0',
+ # one charge pixel per quarter, on keys of their own so a quarter and its charge can be re-lit together
+ '5':'#CE9218','6':'#1F7A3C','7':'#A42020','8':'#1A44A0'}
 
 W, H = 23, 27
 def canvas(w=W, h=H): return [['.']*w for _ in range(h)]
@@ -66,7 +68,7 @@ def knight_body(c, bob=0):
     put(c,19+b,20,"KGK")
     put(c,20+b,20,"KKK")
     # heater shield on the left arm: four quarters, one charge each
-    sh = ["KKKKKKKK","K111222K","K1g12v2K","K111222K","K333444K","K3r34b4K","K333444K",".K3344K.","..K34K..","...KK..."]
+    sh = ["KKKKKKKK","K111222K","K151262K","K111222K","K333444K","K373484K","K333444K",".K3344K.","..K34K..","...KK..."]
     for i, r in enumerate(sh): put(c,14+i+b,0,r)
 
 def legs(c, pose):
@@ -162,6 +164,8 @@ def main():
         if 'keys' not in sp[n]: sp[n] = finish_golem(n, sp[n])
         sp[n]['keys'] = '0123456'
     json.dump(d, open('sprites.json','w'), indent=1)
-    open('locked.txt','w').write('knight\nstone_golem\niron_golem\ngranite_golem\n')
+    names = set(open('locked.txt').read().split()) if os.path.exists('locked.txt') else set()
+    names |= {'knight', 'stone_golem', 'iron_golem', 'granite_golem'}
+    open('locked.txt','w').write('\n'.join(sorted(names)) + '\n')
 
 if __name__ == '__main__': main()
