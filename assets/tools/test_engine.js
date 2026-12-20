@@ -9,15 +9,15 @@ let fail = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); i
   const C = '1.OA.C.6', DAY = 86400000, T0 = Date.UTC(2027, 0, 1);
   const rec = (clean, day, base) => p.evaluate(([c, d, r]) => KK.skills.recordRoom('combat', r || KK.skills.rungOf('1.OA.C.6'), c, d), [clean, day, base]);
   const sk = () => p.evaluate(c => JSON.parse(JSON.stringify(KK.Save.data.skills[c])), C);
-  let s = await sk(); ok(s.rung === 2 && s.repr === 'concrete', 'fresh combat skill starts at rung 2, concrete');
+  let s = await sk(); ok(s.rung === 4 && s.repr === 'mixed', 'fresh combat skill starts at rung 4, mixed');
   // promotion at rungs 1-2: 3 of last 4 clean
-  await rec(true, T0); await rec(true, T0); s = await sk(); ok(s.rung === 2, 'rung 2: 2 clean is not enough');
+  await rec(true, T0); await rec(true, T0); s = await sk(); ok(s.rung === 4, 'rung 4: 2 clean is not enough');
   await rec(true, T0);
-  s = await sk(); ok(s.rung === 3, 'promoted to rung 3 after 3 clean'); ok(s.recent.length === 0, 'recent window resets on rung change');
+  s = await sk(); ok(s.rung === 5, 'promoted to rung 5 after 3 clean'); ok(s.recent.length === 0, 'recent window resets on rung change');
   // demotion: 3 consecutive non-clean, one step only
   for (let i = 0; i < 3; i++) await rec(false, T0);
-  s = await sk(); ok(s.rung === 2, 'demoted one step after 3 non-clean');
-  for (let i = 0; i < 6; i++) await rec(false, T0); s = await sk(); ok(s.rung === 2, 'combat floor is rung 2');
+  s = await sk(); ok(s.rung === 4, 'demoted one step after 3 non-clean');
+  for (let i = 0; i < 6; i++) await rec(false, T0); s = await sk(); ok(s.rung === 4, 'combat floor is rung 4');
   // rung never drops more than one step per room
   await p.evaluate(c => KK.setRung(c, 6), C); let worst = 0;
   for (let i = 0; i < 30; i++) { const before = (await sk()).rung; await rec(i % 3 !== 0, T0); const after = (await sk()).rung; worst = Math.max(worst, before - after); }
@@ -44,7 +44,7 @@ let fail = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); i
   ok(rt === 1, 'saved under knights-keep-v1');
   const keys = await p.evaluate(() => Object.keys(localStorage)); ok(keys.length === 1 && keys[0] === 'knights-keep-v1', 'only one storage key');
   await p.evaluate(() => localStorage.setItem('knights-keep-v1', '{not json')); await p.evaluate(() => { KK.Save.persist = () => {}; }); await p.reload(); await p.waitForTimeout(150);
-  ok(await p.evaluate(() => KK.Save.data.badges.length === 0 && KK.Save.data.skills['1.OA.C.6'].rung === 2), 'corrupt save -> fresh start');
+  ok(await p.evaluate(() => KK.Save.data.badges.length === 0 && KK.Save.data.skills['1.OA.C.6'].rung === 4), 'corrupt save -> fresh start');
   await p.evaluate(() => localStorage.setItem('knights-keep-v1', JSON.stringify({ v: 99, badges: ['x'] }))); await p.evaluate(() => { KK.Save.persist = () => {}; }); await p.reload(); await p.waitForTimeout(150);
   ok(await p.evaluate(() => KK.Save.data.badges.length === 0), 'unknown version -> fresh start');
   await p.evaluate(() => localStorage.setItem('knights-keep-v1', JSON.stringify({ v: 1, badges: ['breaker-of-stone', 'bogus'], skills: { '1.OA.C.6': { rung: 5, repr: 'mixed' }, 'zzz': { rung: 3 } } }))); await p.evaluate(() => { KK.Save.persist = () => {}; }); await p.reload(); await p.waitForTimeout(150);

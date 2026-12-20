@@ -1058,12 +1058,12 @@ const BADGE_ORDER = CURRICULUM.map(c => c.badge);
 // One localStorage key. Every read and write is in try/catch; if storage throws or is gone, the game runs from
 // memory and says nothing to the child. An unknown or missing version starts fresh rather than guessing.
 const SAVE_KEY = 'knights-keep-v1';
-const COMBAT_CODE = '1.OA.C.6', SKILL_FLOOR = 2;     // every room starts at rung 2 and never falls below it; rung 1 only appears as the occasional easier warm-up task
+const COMBAT_CODE = '1.OA.C.6', SKILL_FLOOR = 4;     // every room starts at rung 4 (of 8) and never falls below it; easier rungs only appear as the occasional warm-up task
 const COMBAT_GOLEMS = 5;                              // golems per Combat room (was 3): a longer fight
 const Save = {
   data: null,
   newSkill(code) {
-    return { code: code, rung: SKILL_FLOOR, repr: 'concrete', recent: [], cleanTotal: 0, lastSeen: 0, masteredOn: null, days: [],
+    return { code: code, rung: SKILL_FLOOR, repr: (CURRICULUM.filter(c => c.code === code)[0] || { fade: [9] }).fade[0] <= SKILL_FLOOR ? 'mixed' : 'concrete', recent: [], cleanTotal: 0, lastSeen: 0, masteredOn: null, days: [],
              targetClean: 0, targetDays: [], demoteStreak: 0, lateFails: 0, reactivated: false, rotAt: 0 };
   },
   fresh(now) {
@@ -1087,6 +1087,7 @@ const Save = {
     CURRICULUM.forEach(function (c) {
       const s = sk[c.code]; if (!s || typeof s !== 'object') return; const o = d.skills[c.code];
       o.rung = Math.round(num(s.rung, 1, MAX_RUNG, 1)); if (o.rung < SKILL_FLOOR) o.rung = SKILL_FLOOR; o.repr = ['concrete', 'mixed', 'symbolic'].indexOf(s.repr) >= 0 ? s.repr : 'concrete';
+      if (o.repr === 'concrete' && o.rung >= c.fade[0]) o.repr = 'mixed';   // a raised floor fades the blocks too
       o.recent = Array.isArray(s.recent) ? s.recent.filter(x => x === 0 || x === 1).slice(-7) : [];
       o.cleanTotal = num(s.cleanTotal, 0, 1e9, 0); o.lastSeen = num(s.lastSeen, 0, 1e15, 0);
       o.masteredOn = typeof s.masteredOn === 'number' ? s.masteredOn : null;
@@ -1115,7 +1116,7 @@ const Skills = {
   owner(code) { return Save.data.skills[CUR[code].ladderOf || code]; },     // the record whose rung ladder this skill follows
   rungOf(code) { return Skills.owner(code).rung; },
   reprOf(code) { return Skills.owner(code).repr; },
-  window(code) { const r = Skills.rungOf(code); if (code === COMBAT_CODE && r === 3) return { n: 7, k: 6 }; return r <= 2 ? { n: 4, k: 3 } : { n: 5, k: 4 }; },   // make-ten rung is held longer
+  window(code) { const r = Skills.rungOf(code); if (code === COMBAT_CODE && r === 3) return { n: 7, k: 6 }; return r <= SKILL_FLOOR + 1 ? { n: 4, k: 3 } : { n: 5, k: 4 }; },   // make-ten rung is held longer
   isMastered(code) { return Save.data.skills[code].masteredOn !== null; },
   isActive(code) { const r = Save.data.skills[code]; return r.masteredOn === null || r.reactivated; },
 
