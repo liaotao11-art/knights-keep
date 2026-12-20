@@ -970,7 +970,7 @@ const DEBUG = params.get('debug') === '1';
 const FREEZE = DEBUG && params.get('freeze') === '1';   // debug only: stop animation clocks for screenshots
 const VIEW = DEBUG ? (params.get('view') || 'game') : 'game';   // debug views: game, combat (one fixed rung, no save), static (M1 mockup), sheet
 
-const state = { scale: 1, frame: 0, t: 0, tap: null, fps: 0, running: true, scene: VIEW };
+const state = { scale: 1, frame: 0, t: 0, tap: null, fps: 0, running: true, paused: false, scene: VIEW };
 
 function resize() {
   // integer scale only; leftover space is letterboxed by the body background
@@ -992,9 +992,12 @@ function toInternal(ev) {
 }
 cv.addEventListener('pointerdown', function (ev) {
   ev.preventDefault(); const p = toInternal(ev); pointer.down = true; pointer.x = p.x; pointer.y = p.y;
+  Sfx.init(); Sfx.resume();                                   // Safari starts audio only inside a gesture
+  Hold.on = state.scene === 'game' && shieldHit(p.x, p.y); Hold.ticks = 0; Hold.fired = false;
 }, { passive: false });
 cv.addEventListener('pointerup', function (ev) {
-  ev.preventDefault(); if (!pointer.down) return; pointer.down = false;
+  ev.preventDefault(); Hold.on = false; if (Hold.fired) { Hold.fired = false; pointer.down = false; return; }
+  if (!pointer.down) return; pointer.down = false;
   const p = toInternal(ev);
   if (Math.abs(p.x - pointer.x) <= 8 && Math.abs(p.y - pointer.y) <= 8) onTap(p.x, p.y);
 }, { passive: false });
@@ -1008,7 +1011,12 @@ function onTap(x, y) {
 // Fixed-step loop: logic at 60 Hz, one draw per animation frame, dt clamped to 100 ms.
 const STEP = 1000 / 60;
 let last = 0, acc = 0, fpsN = 0, fpsT = 0;
-function update() { state.frame++; if (!FREEZE) { state.t++; if (state.scene === 'combat') Combat.update(); else if (state.scene === 'game') Game.update(); } }
+function update() {
+  if (state.paused) return;
+  state.frame++;
+  if (Hold.on && ++Hold.ticks >= 120) { Hold.on = false; Hold.fired = true; pointer.down = false; Parent.show(); return; }   // the deliberate two-second hold
+  if (!FREEZE) { state.t++; if (state.scene === 'combat') Combat.update(); else if (state.scene === 'game') Game.update(); if (state.frame % 50 === 0 && Math.random() < 0.4) Sfx.crackle(); }
+}
 function loop(now) {
   if (!state.running) return;
   if (!last) last = now;
@@ -1021,7 +1029,7 @@ function loop(now) {
 }
 document.addEventListener('visibilitychange', function () {
   if (document.hidden) { state.running = false; if (Save.data) Save.persist(); }
-  else if (!state.running) { state.running = true; last = 0; acc = 0; requestAnimationFrame(loop); }
+  else if (!state.running) { state.running = true; last = 0; acc = 0; Sfx.resume(); requestAnimationFrame(loop); }
 });
 
 /* ============================== CURRICULUM ========================================= */
@@ -1303,7 +1311,7 @@ const Combat = {
     this.golem = { A0: c.A, A: c.A, runes: c.runes.slice(), lit: [false, false, false], over: 0, under: 0, type: LADDER[gr].golem, rung: gr };
     this.shake = [0, 0, 0];
   },
-  setPhase(p) { this.phase = p; this.pt = 0; },
+  setPhase(p) { this.phase = p; this.pt = 0; if (p === 'shatter') Sfx.play('success'); else if (p === 'crumble') Sfx.play('soft'); else if (p === 'clang') Sfx.play('clang'); },
   load() { const G = this.golem; let t = 0; for (let i = 0; i < 3; i++) if (G.lit[i]) t += G.runes[i]; return t; },
 
   /* ---- input ---- */
@@ -1321,6 +1329,7 @@ const Combat = {
       return;
     }
     if (!this.fixed && (this.phase === 'idle' || this.phase === 'clear') && x > 199 && x < 227 && y < 27) { Game.toMap(); return; }   // the way home, any time he wants
+    if (!this.fixed && this.phase === 'idle' && Help.hit(x, y) && !Demo.on) { Help.tap(this); return; }
     if (this.phase !== 'idle') return;
     const G = this.golem, i = this.hitRune(x, y);
     if (i >= 0) {
@@ -1329,6 +1338,13 @@ const Combat = {
       G.lit[i] = true; return;
     }
     if (x > GOLEM_X - 6 && x < GOLEM_X + 46 && y > GOLEM_Y - 8 && y < 146 && this.load() > 0) this.commit();
+  },
+  demoTarget() {                                       // the next rune of an exact strike, or the golem once the blade is exact
+    if (this.phase !== 'idle') return null; const G = this.golem, T = this.load();
+    if (T === G.A) return { x: GOLEM_X + 20, y: GOLEM_Y + 10 };
+    const un = [0, 1, 2].filter(i => !G.lit[i]);
+    for (let m = 1; m < 8; m++) { const ix = un.filter((_, k) => m & (1 << k)); if (ix.reduce((a, i) => a + G.runes[i], 0) === G.A - T) return { x: RUNE_X[ix[0]] + 8, y: 12 }; }
+    const lit = [0, 1, 2].filter(i => G.lit[i]); return lit.length ? { x: RUNE_X[lit[0]] + 8, y: 12 } : null;
   },
   commit() {
     const G = this.golem, T = this.load();
@@ -1403,7 +1419,7 @@ const Combat = {
     this.log.push(entry);
     this.lift = 0; this.kx = KNIGHT_HOME; this.setPhase('clear');
   },
-  sparks() { for (let i = 0; i < 8; i++) this.fx.push({ k: 'spark', t: 0, x: BAR_X + this.outcome.T * this.unit(), y: 91, vx: (i - 3.5) * 0.7, vy: -1.2 - (i % 3) * 0.5 }); },
+  sparks() { for (let i = 0; i < (REDUCED ? 2 : 8); i++) this.fx.push({ k: 'spark', t: 0, x: BAR_X + this.outcome.T * this.unit(), y: 91, vx: (i - 3.5) * 0.7, vy: -1.2 - (i % 3) * 0.5 }); },
   plain() { return this.repr === 'symbolic' || this.golem.A0 > 20; },      // plain proportional bars when unit blocks would not fit
   unit() { return this.plain() ? 100 / this.golem.A0 : 5; },
   crumble() {                                                             // T blocks fall off the armour bar
@@ -1455,7 +1471,7 @@ const Combat = {
   runeFace(i, x, y) {
     const G = this.golem, v = G.runes[i], lit = G.lit[i], r = this.repr;
     const edge = lit ? PALETTE.G : PALETTE.d, face = lit ? PALETTE.S : PALETTE.M;
-    const dx = this.shake[i] > 0 ? ((this.shake[i] >> 1) % 2 ? 2 : -2) : 0; x += dx;
+    const dx = this.shake[i] > 0 && !REDUCED ? ((this.shake[i] >> 1) % 2 ? 2 : -2) : 0; x += dx;
     g.rect(x, y, 16, 14, PALETTE.K); g.rect(x + 1, y + 1, 14, 12, edge); g.rect(x + 2, y + 2, 12, 10, face);
     if (r === 'concrete' && v <= 6) {                                    // blocks only: dots, no numeral
       const rows = v <= 3 ? [v] : [3, v - 3];
@@ -1491,17 +1507,17 @@ const Combat = {
     else if (ph === 'clang') { kn = 'knight.strike'; kxx -= Math.round(Math.min(this.pt, 8) * 0.8); }
     else if (run) kn = framesAt(8) % 2 ? 'knight.walk' : 'knight';
     else kn = framesAt(2) % 2 ? 'knight.idle2' : 'knight';
-    if (this.flash > 0 && this.flash % 3 !== 0) kn += '.white';
+    if (this.flash > 4 && !REDUCED) kn += '.white';
     const back = ph === 'return' || ph === 'return2';
     g.sprite(kn, kxx, ky, back);
     this.drawFx();
     if (ph !== 'clear') this.drawBars();
     // HUD
     g.sprite('hudbar', 0, 0);
-    for (let i = 0; i < 3; i++) g.sprite(i < this.hearts ? 'heart_full' : 'heart_empty', 7 + i * 9, 7 + (this.heartShake > 0 && i === this.hearts ? (this.heartShake % 4 < 2 ? -1 : 1) : 0));
+    for (let i = 0; i < 3; i++) g.sprite(i < this.hearts ? 'heart_full' : 'heart_empty', 7 + i * 9, 7 + (!REDUCED && this.heartShake > 0 && i === this.hearts ? (this.heartShake % 4 < 2 ? -1 : 1) : 0));
     g.sprite('shield' + litQuarters(Save.data.badges.length), 43, 3);
     Save.data.badges.slice(-2).forEach(function (id, i) { g.sprite('bg_' + id, 63 + i * 16, 3); });
-    drawCrest(83, 8);
+    drawCrest(83, 8); if (!this.fixed && !Demo.on) Help.draw(this);
     if (!this.fixed) {                                                    // exit: a small door, 26 x 24 hit box
       g.rect(205, 5, 16, 14, PALETTE.K); g.rect(206, 6, 14, 12, '#96643A'); g.rect(208, 8, 10, 10, '#603C22'); g.rect(216, 12, 2, 2, PALETTE.G);
     }
@@ -1702,11 +1718,11 @@ const RoomBase = {
     this.rung = clampN(pk.rung, 1, this.maxRung); this.tk = this.make(this.rung); this.tk.rung = this.rung; this.tk.miss = 0; this.phase = 'play'; this.pt = 0;
   },
   miss(heart) {
-    this.tk.miss++; this.fx.push({ k: 'miss', t: 0 });
+    this.tk.miss++; this.fx.push({ k: 'miss', t: 0 }); if (heart) Sfx.play('clang');
     if (heart && this.hasHearts && this.hearts > 0) { this.hearts--; this.heartShake = 14; if (this.hearts <= 0) { this.phase = 'reset'; this.pt = 0; } }
   },
   ok() { this.successes++; },                                       // one successful interaction (the test reads it)
-  solved() { this.taskLog.push(this.tk.miss); this.phase = 'win'; this.pt = 0; },
+  solved() { this.taskLog.push(this.tk.miss); this.phase = 'win'; this.pt = 0; Sfx.play('success'); },
   cleanOK() { return this.taskLog.every(m => m <= this.perTask); },
   update() {
     this.pt++; if (this.heartShake > 0) this.heartShake--; this.fx = this.fx.filter(f => ++f.t < (f.life || 40));
@@ -1719,15 +1735,28 @@ const RoomBase = {
     } else if (this.fade > 0) this.fade = Math.max(0, this.fade - 0.04);
   },
   roomClear() {
+    if (Demo.on) { Demo.finish(); return; }
     const clean = this.cleanOK() && !this.hadReset;
     this.events = Skills.recordRoom(this.id, this.recordRung, clean, Game.now()); this.phase = 'clear'; this.pt = 0;
+  },
+  demoTarget() {                                     // where the next correct tap goes (the demo hand and Pip's hint use this)
+    if (this.phase !== 'play' || !this.hint) return null; const h = this.hint(); if (!h) return null;
+    const b = this.buttons().filter(q => q.id === h)[0]; return b ? { x: b.x + b.w / 2, y: b.y + b.h / 2 } : null;
   },
   onTap(x, y) {
     if (x > 199 && x < 227 && y < 27 && (this.phase === 'play' || this.phase === 'clear')) { Game.toMap(); return; }
     if (this.phase === 'clear') { if (this.pt >= 20 && x > 100 && x < 220 && y > 60 && y < 142) Game.finishRoom(this.events); return; }
     if (this.phase !== 'play') return;
-    const bs = this.buttons();
-    for (let i = bs.length - 1; i >= 0; i--) if (hitIn(x, y, bs[i])) { this.press(bs[i].id, bs[i]); return; }
+    if (Help.hit(x, y) && !Demo.on) { Help.tap(this); return; }
+    // mis-taps are forgiving: 4 px beyond a box still counts, a tap inside a box beats one merely near, nearest centre wins
+    let best = null, bd = 1e9, exact = false;
+    for (const b of this.buttons()) {
+      const w = Math.max(b.w, MIN_HIT), h = Math.max(b.h, MIN_HIT), dx = Math.abs(x - (b.x + b.w / 2)), dy = Math.abs(y - (b.y + b.h / 2));
+      if (dx > w / 2 + 4 || dy > h / 2 + 4) continue; const inside = dx <= w / 2 && dy <= h / 2, d = Math.hypot(dx, dy);
+      if (inside && !exact) { exact = true; best = null; bd = 1e9; } if (exact && !inside) continue;
+      if (d < bd) { bd = d; best = b; }
+    }
+    if (best) this.press(best.id, best);
   },
   isClear() { return this.phase === 'clear'; },
   // ---- shared drawing ----
@@ -1737,10 +1766,10 @@ const RoomBase = {
   },
   hud() {
     g.sprite('hudbar', 0, 0);
-    if (this.hasHearts) for (let i = 0; i < 3; i++) g.sprite(i < this.hearts ? 'heart_full' : 'heart_empty', 7 + i * 9, 7 + (this.heartShake > 0 && i === this.hearts ? (this.heartShake % 4 < 2 ? -1 : 1) : 0));
+    if (this.hasHearts) for (let i = 0; i < 3; i++) g.sprite(i < this.hearts ? 'heart_full' : 'heart_empty', 7 + i * 9, 7 + (!REDUCED && this.heartShake > 0 && i === this.hearts ? (this.heartShake % 4 < 2 ? -1 : 1) : 0));
     g.sprite('shield' + litQuarters(Save.data.badges.length), 43, 3);
     Save.data.badges.slice(-2).forEach(function (id, i) { g.sprite('bg_' + id, 63 + i * 16, 3); });
-    drawCrest(83, 8);
+    drawCrest(83, 8); if (!Demo.on) Help.draw(this);
     g.rect(205, 5, 16, 14, PALETTE.K); g.rect(206, 6, 14, 12, '#96643A'); g.rect(208, 8, 10, 10, '#603C22'); g.rect(216, 12, 2, 2, PALETTE.G);
   },
   arrow() {
@@ -1749,7 +1778,7 @@ const RoomBase = {
     ctx.fillStyle = PALETTE.K; ctx.fillRect(148, 105 + bob, 14, 4); ctx.fillRect(160, 101 + bob, 3, 12); ctx.fillRect(163, 103 + bob, 3, 8); ctx.fillRect(166, 105 + bob, 3, 4);
   },
   sparks() { for (const f of this.fx) if (f.k === 'spark') { const x = f.x + f.vx * f.t, y = f.y + f.vy * f.t + 0.08 * f.t * f.t; g.rect(x, y, 2, 2, f.t % 4 < 2 ? PALETTE.Y : PALETTE.O); } },
-  burst(x, y) { for (let i = 0; i < 10; i++) this.fx.push({ k: 'spark', t: 0, life: 40, x: x, y: y, vx: (i - 4.5) * 0.7, vy: -1.4 - (i % 3) * 0.5 }); },
+  burst(x, y) { for (let i = 0; i < (REDUCED ? 2 : 10); i++) this.fx.push({ k: 'spark', t: 0, life: 40, x: x, y: y, vx: (i - 4.5) * 0.7, vy: -1.4 - (i % 3) * 0.5 }); },
   draw() {
     this.backdrop(); this.scene(); this.sparks(); this.hud(); this.arrow();
     if (this.fade > 0) { ctx.fillStyle = 'rgba(14,13,26,' + this.fade + ')'; ctx.fillRect(0, 0, W, H); }
@@ -1796,7 +1825,7 @@ const Gate = defRoom({
     if (id === 'pan') { for (let i = t.pile.length - 1; i >= 0; i--) if (t.pile[i].on) { t.pile[i].on = false; break; } return; }
     const s = t.pile[+id.slice(1)]; s.on = true;
     const R = this.R();
-    if (R > t.L) { t.over++; this.tk.miss += t.over > 1 ? 1 : 0; this.fx.push({ k: 'clunk', t: 0, life: 20 }); }   // overloaded: the beam tips back, nothing lost
+    if (R > t.L) { Sfx.play('soft'); t.over++; this.tk.miss += t.over > 1 ? 1 : 0; this.fx.push({ k: 'clunk', t: 0, life: 20 }); }   // overloaded: the beam tips back, nothing lost
     else if (R === t.L) { this.ok(); this.solved(); this.burst(160, 60); } else this.ok();
   },
   hint() {
@@ -1870,6 +1899,10 @@ const Stair = defRoom({
     if (s.safe) { this.ok(); this.sub = 'hop'; this.pt = 0; } else { this.sub = 'crumble'; this.pt = 0; this.miss(true); }
   },
   hint() { return this.sub === 'pick' ? 'k' + this.tk.trio.findIndex(s => s.safe) : null; },
+  demoTarget() {                                       // the demonstration lets one stone crumble first, so the rule can be seen
+    if (Demo.on && Demo.n === 0 && this.sub === 'pick') { const i = this.tk.trio.findIndex(s => !s.safe); return { x: 160 + (i - 1) * 50, y: 48 }; }
+    return RoomBase.demoTarget.call(this);
+  },
   tick() {
     const t = this.tk;
     if (this.sub === 'hop' && this.pt >= 20) { t.s++; if (t.s >= 3) { this.sub = 'done'; this.solved(); this.burst(260, 60); } else { this.sub = 'pick'; this.newTrio(); } }
@@ -2084,7 +2117,7 @@ const Toll = defRoom({
   press(id) {
     const t = this.tk;
     if (id === 'clr') { this.hand = []; this.under = 0; return; }
-    if (id[0] === 'c') { this.hand.push(+id.slice(1)); this.under = 0; this.ok(); return; }
+    if (id[0] === 'c') { this.hand.push(+id.slice(1)); this.under = 0; this.ok(); Sfx.play('coin'); return; }
     const tot = this.total();
     if (tot < t.price) { this.under = 90; this.ok(); return; }                                  // short: the ghost of what is missing, nothing lost
     if (tot === t.price) { this.sub = 'paid'; this.pt = 0; this.solved(); this.burst(256, 96); return; }
@@ -2100,7 +2133,7 @@ const Toll = defRoom({
   },
   tick() {
     if (this.under > 0) this.under--;
-    if (this.sub === 'change') { if (this.pt % 18 === 0 && this.change.n < this.change.coins.length) this.change.n++; if (this.change.n >= this.change.coins.length && this.pt > this.change.coins.length * 18 + 30) { this.sub = 'paid'; this.solved(); } }
+    if (this.sub === 'change') { if (this.pt % 18 === 0 && this.change.n < this.change.coins.length) { this.change.n++; Sfx.play('coin'); } if (this.change.n >= this.change.coins.length && this.pt > this.change.coins.length * 18 + 30) { this.sub = 'paid'; this.solved(); } }
   },
   scene() {
     const t = this.tk, tot = this.total(), rep = this.repr;
@@ -2314,7 +2347,7 @@ const Ledger = defRoom({
       g.rect(cx - 14, 99, 28, 2, PALETTE.G);
       if (t.bars) { if (n) { g.rect(cx - 8, 98 - n * 8, 16, n * 8, PALETTE.K); g.rect(cx - 7, 99 - n * 8, 14, n * 8 - 2, BAR_COL[t.kinds[i]]); } for (let k = 1; k < n; k++) g.rect(cx - 7, 98 - k * 8, 14, 1, PALETTE.K); }
       else for (let k = 0; k < n; k++) itemIcon(t.kinds[i], cx - 3, 90 - k * 8);
-      const lit = sorted && t.flash && (t.q === 'tall' ? i === t.hi : t.q === 'short' ? i === t.lo : false) && ((t.flash >> 3) % 2);
+      const lit = sorted && t.flash && (t.q === 'tall' ? i === t.hi : t.q === 'short' ? i === t.lo : false) && ((t.flash >> 4) % 2);
       if (lit) g.rect(cx - 12, 58, 24, 2, PALETTE.G);
     }
     t.items.forEach((it, i) => {
@@ -2464,6 +2497,7 @@ const Dragon = defRoom({
   get ti() { return this.ph; },
   startPhase() {
     const r = this.rng, L = this.level; this.hearts = 3; this.phase = 'play'; this.pt = 0; this.sub = 'pick'; this.tk = { miss: 0 }; this.fx = [];
+    if (Save.data.dragon.attempts <= 3) Voice.auto({ id: 'dragon', ph: this.ph });
     if (this.ph === 0) {                                                // Scales
       const dg = () => rint(r, 1, L >= 1 ? 4 : 3); this.H0 = this.H = dg() * 100 + dg() * 10 + dg(); this.load = []; this.fails = 0; this.scaffold = false; this.slide = 0;
     } else if (this.ph === 1) {                                         // Breath
@@ -2506,7 +2540,7 @@ const Dragon = defRoom({
       if (id === 'clr') { v.coins = []; v.left = v.price; return; }
       const c = +id.slice(1);
       if (c > v.left) { this.fx.push({ k: 'bounce', t: 0, life: 20, c: c }); return; }       // too big for the lock: it comes straight back out
-      v.coins.push(c); v.left -= c;
+      v.coins.push(c); v.left -= c; Sfx.play('coin');
       if (v.left === 0) { this.solved(); this.burst(270, 90); }
     }
   },
@@ -2556,7 +2590,7 @@ const Dragon = defRoom({
   },
   victory() {
     const d = Save.data.dragon; d.defeated = true; d.wins = (d.wins || 0) + 1; this.done = [false, false, false];
-    this.events = { promoted: false, demoted: false, badges: [], from: 0, to: 0 }; Save.persist(); this.phase = 'clear'; this.pt = 0;
+    this.events = { promoted: false, demoted: false, badges: [], from: 0, to: 0 }; Save.persist(); this.phase = 'clear'; this.pt = 0; Sfx.play('fanfare');
   },
   // ---- drawing ----
   drawDragon(dy, smoke) {
@@ -2577,7 +2611,7 @@ const Dragon = defRoom({
     else { g.rect(x + 4, y + 3, 7, 7, PALETTE.K); g.rect(x + 5, y + 4, 5, 5, PALETTE.L); }
   },
   scales() {
-    const S = this.sub, shake = S === 'roar' ? (framesAt(20) % 2 ? 2 : -2) : 0;
+    const S = this.sub, shake = S === 'roar' && !REDUCED ? (framesAt(3) % 2 ? 2 : -2) : 0;
     this.drawDragon(DRAGON_Y + (S === 'roar' ? -2 : 0));
     drawPlaque(DRAGON_X + 43, DRAGON_Y + 28, this.H);
     // the hide value, large; after three failed attempts it splits into hundreds, tens and ones for good
@@ -2610,7 +2644,7 @@ const Dragon = defRoom({
     }
     const row = this.ks < 10 ? 58 : 116, kxs = 6 + (this.ks % 10) * 22; let kx = kxs, ky = row - 27;
     if (this.hop) { const t = this.hop, a = 6 + (t.from % 10) * 22, b = 6 + (t.to % 10) * 22, ra = t.from < 10 ? 58 : 116, rb = t.to < 10 ? 58 : 116, p = t.p / 14; kx = a + (b - a) * p; ky = ra + (rb - ra) * p - 27 - Math.sin(p * Math.PI) * 12; }
-    g.sprite(this.fx.some(q => q.k === 'hit') && framesAt(10) % 2 ? 'knight.white' : S === 'hop' ? 'knight.walk' : 'knight', Math.round(kx), Math.round(ky) - 0);
+    g.sprite(this.fx.some(q => q.k === 'hit') && framesAt(3) % 2 ? 'knight.white' : S === 'hop' ? 'knight.walk' : 'knight', Math.round(kx), Math.round(ky) - 0);
     for (let i = 0; i < this.dodges; i++) { g.rect(236 + i * 12, 30, 8, 8, PALETTE.K); g.rect(237 + i * 12, 31, 6, 6, PALETTE.G); }
   },
   hoard() {
@@ -2641,6 +2675,193 @@ const Dragon = defRoom({
   },
 });
 
+/* ============================== M7: AUDIO, NARRATION, DEMOS, PARENT VIEW =========== */
+// Everything here is optional layering. Audio and speech can fail without anything else noticing; the demos are silent;
+// the parent view is a plain DOM page, opened only by the two-second hold on the shield.
+const mqReduce = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+let REDUCED = !!(mqReduce && mqReduce.matches);
+if (mqReduce && mqReduce.addEventListener) mqReduce.addEventListener('change', function (e) { REDUCED = e.matches; });
+const settings = () => (Save.data && Save.data.settings) || { mute: false, narrate: true, speedSeal: false };
+
+// ---- sound: all synthesised, no files. Failure cues are quieter and shorter than the success cue. ----
+const Sfx = {
+  ctx: null, master: null, noise: null, calls: 0,
+  init() {                                    // must be called from a user gesture (Safari)
+    if (this.ctx) return;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+      this.ctx = new AC(); this.master = this.ctx.createGain(); this.master.gain.value = 0.5; this.master.connect(this.ctx.destination);
+      const n = this.ctx.sampleRate, buf = this.ctx.createBuffer(1, n, this.ctx.sampleRate), d = buf.getChannelData(0); for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+      this.noise = buf;
+      const src = this.ctx.createBufferSource(); src.buffer = buf; src.loop = true;     // the torch bed: filtered noise, very low
+      const lp = this.ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 600; const hp = this.ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 120;
+      this.bed = this.ctx.createGain(); this.bed.gain.value = settings().mute ? 0 : 0.012; src.connect(lp); lp.connect(hp); hp.connect(this.bed); this.bed.connect(this.master); src.start();
+    } catch (e) { this.ctx = null; }
+  },
+  resume() { try { if (this.ctx && this.ctx.state !== 'running') this.ctx.resume(); } catch (e) {} },
+  setMute(m) { try { if (this.bed) this.bed.gain.value = m ? 0 : 0.012; } catch (e) {} },
+  tone(f, t0, dur, type, vol) {
+    const c = this.ctx, o = c.createOscillator(), gn = c.createGain(); o.type = type; o.frequency.value = f;
+    gn.gain.setValueAtTime(0.0001, t0); gn.gain.exponentialRampToValueAtTime(vol, t0 + 0.01); gn.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    o.connect(gn); gn.connect(this.master); o.start(t0); o.stop(t0 + dur + 0.02);
+  },
+  burst(t0, dur, vol, f) {
+    const c = this.ctx, s = c.createBufferSource(), gn = c.createGain(), fl = c.createBiquadFilter(); s.buffer = this.noise; fl.type = 'bandpass'; fl.frequency.value = f;
+    gn.gain.setValueAtTime(vol, t0); gn.gain.exponentialRampToValueAtTime(0.0001, t0 + dur); s.connect(fl); fl.connect(gn); gn.connect(this.master); s.start(t0, Math.random() * 0.5); s.stop(t0 + dur + 0.02);
+  },
+  play(name) {
+    this.calls++;
+    if (!this.ctx || settings().mute) return;
+    try {
+      const t = this.ctx.currentTime + 0.01;
+      if (name === 'success') [523, 587, 659, 784].forEach((f, i) => this.tone(f, t + i * 0.045, 0.06, 'square', 0.1));           // four rising pentatonic notes, 180 ms
+      else if (name === 'soft') this.tone(330, t, 0.16, 'triangle', 0.08);                                                          // undershoot: one soft mid tone
+      else if (name === 'clang') { this.tone(110, t, 0.12, 'square', 0.035); this.burst(t, 0.08, 0.03, 300); }                       // overshoot: low, dull, short, quiet
+      else if (name === 'coin') { this.tone(988, t, 0.05, 'square', 0.06); this.tone(1319, t + 0.055, 0.07, 'square', 0.06); }
+      else if (name === 'fanfare') [523, 587, 659, 784, 659, 784, 880, 1047].forEach((f, i) => this.tone(f, t + i * 0.11, 0.12, 'square', 0.09));   // eight notes, the only long sound
+    } catch (e) {}
+  },
+  crackle() {                                 // an occasional torch pop, driven by the frame loop
+    if (!this.ctx || settings().mute) return; try { this.burst(this.ctx.currentTime + 0.01, 0.03, 0.012, 2500 + Math.random() * 2000); } catch (e) {}
+  },
+};
+
+// ---- narration: one sentence per room, speechSynthesis only, no audio files ----
+const SAY = {
+  combat: 'Tap runes to make a strike exactly as big as the golem\u2019s armour, then tap the golem.',
+  gate: 'Put stones on the right side until the scale is level.',
+  gallery: 'Hop with the boots until you reach the door.',
+  stair: 'Step only on the stones that will hold.',
+  clock: 'Turn the hands until the left clock shows the same time as the right one.',
+  toll: 'Pay the gatekeeper exactly the price.',
+  moat: 'Measure the gap, then choose the plank that fits.',
+  armoury: 'Fill the rack with a full rectangle of cannonballs.',
+  forge: 'Cut and colour the shield to match the card.',
+  ledger: 'Sort every item, then go through the right door.',
+  dragon0: 'Build a strike that matches the dragon\u2019s number exactly, then tap the dragon.',
+  dragon1: 'Stand on a stone the fire will not reach, then tap the dragon.',
+  dragon2: 'Pay the exact amount to open the vault.',
+};
+const Voice = {
+  ok: !!(window.speechSynthesis && window.SpeechSynthesisUtterance), spoken: [],
+  say(text) {
+    this.spoken.push(text); if (!this.ok) return;
+    try { const s = window.speechSynthesis; s.cancel(); const u = new SpeechSynthesisUtterance(text); u.rate = 0.9; u.pitch = 1.05; s.speak(u); } catch (e) {}
+  },
+  key(room) { return room.id === 'dragon' ? 'dragon' + room.ph : room.id; },
+  auto(room) { const v = (Save.data.rooms[room.id] || {}).visits || 0; if (settings().narrate && v <= 3) this.say(SAY[this.key(room)]); },
+};
+
+// ---- the helper: Pip reads the goal and points at the next move (a gesture, never a sentence) ----
+const Help = {
+  until: 0, x: 0, y: 0,
+  hit(x, y) { return x >= 168 && x <= 196 && y < 27; },
+  tap(room) {
+    Voice.say(SAY[Voice.key(room)]);
+    const t = room.demoTarget ? room.demoTarget() : null; if (t) { this.x = t.x; this.y = t.y; this.until = state.frame + 150; }
+  },
+  draw(room) {
+    g.sprite(this.until > state.frame ? 'pip.glow' : 'pip', 175, 5);
+    if (this.until > state.frame) { drawHand(this.x, this.y + 3 + (framesAt(3) % 2) * 2); ring(this.x, this.y, 10 + (framesAt(3) % 2) * 2); }
+  },
+};
+function ring(cx, cy, r) { for (let a = 0; a < 16; a++) { const t = a * Math.PI / 8; g.rect(cx + Math.cos(t) * r - 1, cy + Math.sin(t) * r - 1, 2, 2, PALETTE.G); } }
+function drawHand(x, y) {                        // a small pointing glove; the fingertip is at (x, y)
+  const px = (rx, ry, w, h, c) => g.rect(x + rx, y + ry, w, h, c);
+  px(-2, 0, 5, 10, PALETTE.K); px(-1, 1, 3, 9, '#F4D2A8'); px(-4, 5, 9, 8, PALETTE.K); px(-3, 6, 7, 6, '#F4D2A8'); px(-1, 1, 1, 3, PALETTE.W);
+}
+
+// ---- the demonstration: a ghost hand plays one easy task, silently, on the first three entries to each room ----
+const DEMO_MAX = 3;
+const Demo = {
+  on: false, room: null, st: 'wait', t: 0, hx: 160, hy: 176, sx: 0, sy: 0, tx: 0, ty: 0, n: 0, ring: 0,
+  can(id) { return id !== 'dragon' && ((Save.data.rooms[id] || {}).demoSeen || 0) < DEMO_MAX; },
+  start(room) {
+    this.on = true; this.room = room; this.st = 'wait'; this.t = 0; this.n = 0; this.hx = 160; this.hy = 176;
+    if (room === Combat) Combat.init(1, null, false);                                    // one fixed golem at rung 1, nothing recorded
+    else { room.taskCount = 1; room.base = room.recordRung = 1; room.reprS = 'concrete'; room.stretchUsed = true; room.resetRoom(); }
+  },
+  finish() {
+    if (!this.on) return; const room = this.room; this.on = false;
+    const r = Save.data.rooms[room.id] || (Save.data.rooms[room.id] = { visits: 0, demoSeen: 0 }); r.demoSeen++; Save.persist();
+    if (room !== Combat) delete room.taskCount;
+    room.begin(); this.room = null;
+  },
+  update() {
+    const r = this.room; if (!r) return;
+    if (r === Combat && Combat.gi >= 1) { this.finish(); return; }
+    if (this.st === 'wait') { if (++this.t >= 34) { const tg = r.demoTarget(); if (tg) { this.sx = this.hx; this.sy = this.hy; this.tx = tg.x; this.ty = tg.y; this.st = 'move'; this.t = 0; } else this.t = 20; } }
+    else if (this.st === 'move') { this.t++; const p = Math.min(1, this.t / 28), e = p * p * (3 - 2 * p); this.hx = this.sx + (this.tx - this.sx) * e; this.hy = this.sy + (this.ty - this.sy) * e; if (this.t >= 30) { this.st = 'press'; this.t = 0; } }
+    else if (this.st === 'press') { if (this.t === 0) { this.ring = 14; this.n++; r.onTap(this.tx, this.ty); } if (++this.t >= 14) { this.st = 'wait'; this.t = 0; } }
+    if (this.ring > 0) this.ring--;
+  },
+  draw() {
+    const r = Math.max(0, this.ring); if (r) ring(this.hx, this.hy, 16 - r);
+    drawHand(Math.round(this.hx), Math.round(this.hy) + (this.st === 'press' ? 2 : 0));
+  },
+};
+
+// ---- the parent view: a plain page, words not numbers ----
+const STANDARDS = {
+  '1.OA.C.6': ['Add and subtract within 20', 'Break a number into parts to make an exact total, using strikes of different sizes.'],
+  '2.OA.B.2': ['Fluently add and subtract within 20', 'The same strike room in its harder versions, where the numbers go up to 20 and beyond.'],
+  '1.OA.D.7': ['What the equal sign means', 'Load stones until two sides of a scale balance, so equals is something he can see.'],
+  '1.NBT.C.4': ['Add within 100 using tens and ones', 'Hop along a number line with a ten-boot and a one-boot to land on a door.'],
+  '2.NBT.B.8': ['Count and add by tens and hundreds', 'The same hopping room with bigger boots, and starting from numbers other than zero.'],
+  '2.OA.C.3': ['Odd and even numbers', 'Pick the stone on a stair that holds, using a rule such as even, odd, fives or tens.'],
+  '1.MD.B.3': ['Tell time to the hour and half hour', 'Turn the hands of a clock until it matches a second clock.'],
+  '2.MD.C.8': ['Money: coins and dollars', 'Pay a gatekeeper the exact price using pennies, nickels, dimes and quarters.'],
+  '2.MD.A.1': ['Measure lengths', 'Measure a gap with rods and choose the plank that spans it.'],
+  '2.OA.C.4': ['Rectangular arrays, a start on multiplication', 'Fill a rack with equal rows of cannonballs and see the repeated addition.'],
+  '1.G.A.1': ['Shapes and equal shares', 'Build shields: name shapes, cut into halves, thirds and fourths, and colour the shares.'],
+  '1.MD.C.4': ['Organise and read data', 'Sort items into a bar chart, then answer a question about it by choosing a door.'],
+};
+const Parent = {
+  el: null, open: false, confirm: false,
+  word(c) { const r = Save.data.skills[c.code]; if (r.masteredOn !== null) return 'mastered'; if (r.rung >= c.target) return 'solid'; if (r.rung >= 2 || r.cleanTotal >= 3) return 'getting there'; return 'just starting'; },
+  build() {
+    const el = document.createElement('div'); el.id = 'parent'; el.setAttribute('role', 'dialog');
+    el.style.cssText = 'display:none;position:fixed;left:0;top:0;right:0;bottom:0;background:#fff;color:#111;font:16px/1.4 system-ui,-apple-system,sans-serif;overflow:auto;z-index:10;padding:16px 20px;-webkit-overflow-scrolling:touch';
+    document.body.appendChild(el); this.el = el;
+  },
+  btn(label, fn, extra) {
+    const b = document.createElement('button'); b.textContent = label; b.style.cssText = 'min-height:44px;min-width:44px;margin:4px 8px 4px 0;padding:8px 16px;font:inherit;border:2px solid #222;border-radius:8px;background:' + (extra || '#eee') + ';color:#111';
+    b.addEventListener('click', fn); return b;
+  },
+  render() {
+    const el = this.el; while (el.firstChild) el.removeChild(el.firstChild); const S = settings();
+    const h = (t, tag) => { const e = document.createElement(tag || 'div'); e.textContent = t; return e; };
+    const top = h('', 'div'); top.style.cssText = 'display:flex;justify-content:space-between;align-items:center'; top.appendChild(h('What he is working on', 'h2')); top.lastChild.style.margin = '0';
+    top.appendChild(this.btn('Close', () => Parent.hide(), '#ddd')); el.appendChild(top);
+    CURRICULUM.forEach(c => {
+      const r = Save.data.skills[c.code], d = STANDARDS[c.code] || ['', ''], card = document.createElement('div'); card.style.cssText = 'border-top:1px solid #bbb;padding:8px 0';
+      const t = h(c.code + ' \u2014 ' + d[0]); t.style.fontWeight = '700'; card.appendChild(t);
+      card.appendChild(h(d[1])); const w = h('Where he is: ' + this.word(c)); card.appendChild(w);
+      card.appendChild(h('Last practised: ' + (r.lastSeen ? new Date(r.lastSeen).toLocaleDateString() : 'not yet'))); el.appendChild(card);
+    });
+    const dr = Save.data.dragon; const dd = document.createElement('div'); dd.style.cssText = 'border-top:1px solid #bbb;padding:8px 0';
+    dd.appendChild(h('The dragon', 'b')); dd.appendChild(h(dr.defeated ? 'He has beaten the dragon.' : 'Not beaten yet. It uses three skills he has already practised.')); el.appendChild(dd);
+    const box = document.createElement('div'); box.style.cssText = 'border-top:2px solid #222;padding-top:10px;margin-top:6px';
+    const tog = (label, on, fn) => { const b = this.btn(label + ': ' + (on ? 'on' : 'off'), () => { fn(); Save.persist(); Parent.render(); }); b.setAttribute('aria-pressed', on ? 'true' : 'false'); return b; };
+    box.appendChild(tog('Sound muted', S.mute, () => { S.mute = !S.mute; Sfx.setMute(S.mute); }));
+    box.appendChild(tog('Narration', S.narrate, () => { S.narrate = !S.narrate; }));
+    box.appendChild(tog('Speed seal', S.speedSeal, () => { S.speedSeal = !S.speedSeal; }));
+    box.appendChild(h('')); box.appendChild(this.btn('Copy save to clipboard', () => Parent.exportSave()));
+    const rs = this.btn(this.confirm ? 'Tap again to erase everything' : 'Reset all progress', () => { if (!Parent.confirm) { Parent.confirm = true; Parent.render(); return; } Parent.confirm = false; Save.wipe(Date.now()); Game.refreshArt(); Game.mode = 'map'; Parent.render(); }, this.confirm ? '#f99' : '#eee');
+    box.appendChild(rs); const msg = h(''); msg.id = 'parent-msg'; box.appendChild(msg); el.appendChild(box);
+  },
+  exportSave() {
+    const txt = JSON.stringify(Save.data), say = ok => { const m = document.getElementById('parent-msg'); if (m) m.textContent = ok ? 'Copied.' : 'Could not copy on this device.'; };
+    const old = () => { try { const ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta); ta.select(); const d = document.execCommand('copy'); document.body.removeChild(ta); say(d); } catch (e) { say(false); } };
+    try { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(function () { say(true); }, old); else old(); } catch (e) { old(); }
+  },
+  show() { if (!this.el) this.build(); this.confirm = false; this.render(); this.el.style.display = 'block'; this.open = true; state.paused = true; },
+  hide() { if (this.el) this.el.style.display = 'none'; this.open = false; state.paused = false; last = 0; acc = 0; },
+};
+// the two-second hold on the shield (counted in frames, so a backgrounded page cannot trigger it)
+const Hold = { on: false, ticks: 0, fired: false };
+function shieldHit(x, y) { return y < 26 && (Game.mode === 'map' ? x < 36 : (x >= 38 && x <= 62)); }
+
 const ROOM_MODULES = { combat: Combat, gate: Gate, stair: Stair, gallery: Gallery, clock: Clock, toll: Toll, armoury: Armoury, moat: Moat, forge: Forge, ledger: Ledger, dragon: Dragon };            // rooms with a module; the rest stay as planked doors until M5/M6
 const roomDef = id => ROOM_DEFS.filter(r => r.id === id)[0];
 const doorCx = d => { const n = FLOOR_COUNT[d.floor]; return Math.round(W * (d.slot + 0.5) / n); };
@@ -2666,11 +2887,13 @@ const Game = {
     });
     return best;
   },
-  enterRoom(id) {
+  enterRoom(id, noDemo) {
     if (!this.roomOpen(id) || !this.roomBuilt(id)) return false;
     const r = Save.data.rooms[id] || (Save.data.rooms[id] = { visits: 0, demoSeen: 0 }); r.visits++;
-    Save.data.lastRoom = id; Save.persist();
-    this.mode = 'room'; this.showSet = false; ROOM_MODULES[id].begin(); return true;
+    Save.data.lastRoom = id; Save.persist(); this.sealT = 0;
+    this.mode = 'room'; this.showSet = false; ROOM_MODULES[id].begin();
+    if (!noDemo && Demo.can(id)) Demo.start(ROOM_MODULES[id]);               // silent demonstration on the first three entries
+    Voice.auto(ROOM_MODULES[id]); return true;
   },
   toMap() { Save.persist(); this.mode = 'map'; },
   // the room finished: award any new badges in their own scene, then go back to the map
@@ -2678,7 +2901,7 @@ const Game = {
     this.lastEvents = ev; Save.persist();
     if (ev && ev.badges.length) { this.queue = ev.badges.slice(); this.refreshArt(); this.startBadge(); } else this.toMap();
   },
-  startBadge() { this.mode = 'badge'; this.bt = 0; },
+  startBadge() { this.mode = 'badge'; this.bt = 0; this.sealT = 0; },
   grantBadge(id) {                                    // debug hook: award without the mastery conditions
     if (BADGE_ORDER.indexOf(id) < 0 || Save.data.badges.indexOf(id) >= 0) return;
     Save.data.badges.push(id); const c = CURRICULUM.filter(x => x.badge === id)[0]; Save.data.skills[c.code].masteredOn = this.now();
@@ -2686,14 +2909,16 @@ const Game = {
   },
 
   update() {
-    if (this.mode === 'room') ROOM_MODULES[Save.data.lastRoom].update();
-    else if (this.mode === 'badge') { this.bt++; if (this.bt >= 178) this.endBadge(); }
+    if (this.mode === 'room') { const rm = ROOM_MODULES[Save.data.lastRoom]; if (Demo.on) Demo.update(); else if (rm.phase !== 'clear' && rm.phase !== 'reset') this.sealT++; rm.update(); }
+    else if (this.mode === 'badge') { this.bt++; if (this.bt === 60) Sfx.play('fanfare'); if (this.bt >= 178) this.endBadge(); }
   },
   endBadge() { this.queue.shift(); if (this.queue.length) this.bt = 0; else this.toMap(); },
   onTap(x, y) {
+    if (Demo.on) { Demo.finish(); return; }                                   // any tap ends the demonstration
     if (this.mode === 'room') { ROOM_MODULES[Save.data.lastRoom].onTap(x, y); return; }
     if (this.mode === 'badge') { this.endBadge(); return; }                // any tap skips the scene
     if (this.showSet) { this.showSet = false; return; }
+    if (x > 288 && y < 26) { const S = Save.data.settings; S.mute = !S.mute; Sfx.setMute(S.mute); Save.persist(); Sfx.play('coin'); return; }   // the mute toggle
     if (x < 36 && y < 26) { this.showSet = true; return; }                  // tap the shield once: the full set
     let best = null, bd = 1e9;
     ROOM_DEFS.forEach(function (d) {                                         // doors: 36 x 40 boxes, nearest wins
@@ -2758,11 +2983,18 @@ const Game = {
       if (!this.floorOpen(f)) this.drawScaffold(f);
     }
     ROOM_DEFS.forEach(function (d) { if (Game.floorOpen(d.floor)) Game.drawDoor(d, d.id === nud); });
+    // sound toggle, top right: a little horn, struck through when muted
+    const mu = Save.data.settings.mute; g.rect(294, 8, 5, 8, PALETTE.s); g.rect(299, 5, 3, 14, PALETTE.S); g.rect(302, 3, 2, 18, PALETTE.s);
+    if (mu) pline(292, 21, 308, 3, PALETTE.R, 2); else { g.rect(307, 8, 2, 8, PALETTE.G); }
     // the knight stands at the door he last played
     const lr = roomDef(Save.data.lastRoom) || ROOM_DEFS[0];
     if (this.floorOpen(lr.floor)) g.sprite(framesAt(2) % 2 ? 'knight.idle2' : 'knight', doorCx(lr) - 11, doorBottom(lr) - 27);
     this.drawHud();
     if (this.showSet) this.drawSet();
+  },
+  drawSeal() {                                         // optional, cosmetic: gold, silver or bronze for a quick clear. Never a failure state.
+    const s = this.sealT / 60, c = s <= 60 ? ['#FFCE40', '#CE9218'] : s <= 90 ? ['#DCE6F4', '#98AAC6'] : s <= 120 ? ['#D8884A', '#8A5A32'] : null; if (!c) return;
+    ctx.fillStyle = PALETTE.K; ctx.fillRect(151, 63, 18, 18); ctx.fillStyle = c[0]; ctx.fillRect(152, 62, 16, 20); ctx.fillRect(150, 64, 20, 16); ctx.fillStyle = c[1]; ctx.fillRect(154, 66, 12, 12); ctx.fillStyle = c[0]; ctx.fillRect(156, 68, 8, 8);
   },
   drawSet() {                                          // the full set: only what he has, never what he lacks
     ctx.fillStyle = 'rgba(14,13,26,0.82)'; ctx.fillRect(0, 24, W, H - 24);
@@ -2795,8 +3027,11 @@ const Game = {
     this.drawHud();
   },
   draw() {
-    if (this.mode === 'room') ROOM_MODULES[Save.data.lastRoom].draw();
-    else if (this.mode === 'badge') this.drawBadge();
+    if (this.mode === 'room') {
+      const rm = ROOM_MODULES[Save.data.lastRoom]; rm.draw();
+      if (Demo.on) Demo.draw();
+      else if (rm.phase === 'clear' && Save.data.settings.speedSeal) this.drawSeal();
+    } else if (this.mode === 'badge') this.drawBadge();
     else this.drawMap();
   },
 };
@@ -2931,7 +3166,9 @@ function boot() {
         CURRICULUM.forEach(function (c) { if (c.ladderOf === o.code) { const r = Save.data.skills[c.code]; r.rung = o.rung; r.repr = o.repr; r.recent = []; } });
       },
       playCombat(n, seed) { state.scene = 'combat'; Combat.init(n, seed); },     // one fixed rung, nothing recorded
-      jumpToRoom(id) { state.scene = 'game'; Game.enterRoom(id); },
+      jumpToRoom(id) { state.scene = 'game'; Game.enterRoom(id, params.get('demo') !== '1'); },
+      enterWithDemo(id) { state.scene = 'game'; Game.enterRoom(id, false); },
+      Sfx: Sfx, Voice: Voice, Demo: Demo, Parent: Parent, Hold: Hold, Help: Help, setReduced(v) { REDUCED = !!v; },
       grantBadge(id) { Game.grantBadge(id); }, wipe() { Save.wipe(Date.now()); Game.refreshArt(); Game.mode = 'map'; state.scene = 'game'; },
       setNow(ms) { Game.nowOverride = ms; },
       step(n) { for (let i = 0; i < (n || 1); i++) { state.frame++; state.t++; if (state.scene === 'combat') Combat.update(); else if (state.scene === 'game') Game.update(); } draw(); },
