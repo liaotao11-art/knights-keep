@@ -819,6 +819,12 @@ function bakeAll() {
       x.drawImage(a.c, 0, 0, a.w * 2, a.h * 2); register(k + '.x2', c);
     });
   });
+  // white silhouettes for the 3-frame damage flash
+  ['knight', 'knight.idle2', 'knight.walk', 'knight.strike'].forEach(function (k) {
+    const a = ART[k], c = mk(a.w, a.h), x = c.getContext('2d');
+    x.drawImage(a.c, 0, 0); x.globalCompositeOperation = 'source-in'; x.fillStyle = '#FFFFFF'; x.fillRect(0, 0, a.w, a.h);
+    register(k + '.white', c);
+  });
   bakeScenery();
 }
 
@@ -968,7 +974,7 @@ function drawPlaque(x, y, value) {               // 15 x 9 hide-value plaque on 
 const params = new URLSearchParams(location.search);
 const DEBUG = params.get('debug') === '1';
 const FREEZE = DEBUG && params.get('freeze') === '1';   // debug only: stop animation clocks for screenshots
-const VIEW = DEBUG ? (params.get('view') || 'scene') : 'scene';
+const VIEW = DEBUG ? (params.get('view') || 'combat') : 'combat';   // debug views: combat (the game), static (M1 mockup), sheet
 
 const state = { scale: 1, frame: 0, t: 0, tap: null, fps: 0, running: true, scene: VIEW };
 
@@ -1000,12 +1006,15 @@ cv.addEventListener('pointerup', function (ev) {
 }, { passive: false });
 cv.addEventListener('pointercancel', function () { pointer.down = false; });
 document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
-function onTap(x, y) { state.tap = { x: x, y: y, at: state.frame }; }   // M0: just recorded; rooms take over from M2
+function onTap(x, y) {
+  state.tap = { x: x, y: y, at: state.frame };
+  if (state.scene === 'combat') Combat.onTap(x, y);
+}
 
 // Fixed-step loop: logic at 60 Hz, one draw per animation frame, dt clamped to 100 ms.
 const STEP = 1000 / 60;
 let last = 0, acc = 0, fpsN = 0, fpsT = 0;
-function update() { state.frame++; if (!FREEZE) state.t++; }
+function update() { state.frame++; if (!FREEZE) { state.t++; if (state.scene === 'combat') Combat.update(); } }
 function loop(now) {
   if (!state.running) return;
   if (!last) last = now;
@@ -1020,6 +1029,350 @@ document.addEventListener('visibilitychange', function () {
   if (document.hidden) { state.running = false; }
   else if (!state.running) { state.running = true; last = 0; acc = 0; requestAnimationFrame(loop); }
 });
+
+/* ============================== COMBAT HALL (M2) =================================== */
+// Spec section 6: the make-ten strike system. Pure logic first (the rune-pool generator, no DOM,
+// seeded RNG so it can be fuzzed), then the room module: { id, standard, init, update, draw, onTap, isClear }.
+
+function makeRng(seed) {                      // mulberry32: small, fast, seedable (fuzz and ?seed=)
+  let a = seed >>> 0;
+  return function () {
+    a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const rint = (r, a, b) => a + Math.floor(r() * (b - a + 1));
+function shuffle(arr, r) { for (let i = arr.length - 1; i > 0; i--) { const j = rint(r, 0, i), t = arr[i]; arr[i] = arr[j]; arr[j] = t; } return arr; }
+function pick3(r, lo, hi) {                   // three distinct values in [lo, hi]
+  const out = []; while (out.length < 3) { const v = rint(r, lo, hi); if (out.indexOf(v) < 0) out.push(v); } return out;
+}
+const range = (a, b) => { const o = []; for (let i = a; i <= b; i++) o.push(i); return o; };
+
+// The eight-rung ladder (spec table). aMin/aMax = armour range, dom = rune values the rung draws from,
+// repr = representation (blocks / blocks + numeral / numeral only), golem = which body the rung uses.
+const LADDER = [null,
+  { aMin: 2,  aMax: 5,   repr: 'concrete', golem: 'stone_golem',   dom: range(1, 3),
+    build(r) { const A = rint(r, 2, 5), m = Math.min(3, A); return { A: A, runes: [rint(r, 1, m), rint(r, 1, m), rint(r, 1, m)] }; } },
+  { aMin: 5,  aMax: 10,  repr: 'concrete', golem: 'stone_golem',   dom: range(1, 5),
+    build(r) { return { A: rint(r, 5, 10), runes: pick3(r, 1, 5) }; } },
+  { aMin: 10, aMax: 10,  repr: 'mixed',    golem: 'stone_golem',   dom: range(1, 9),   // make-ten complements
+    build(r) {
+      const a = [1, 2, 3, 4, 6, 7, 8, 9][rint(r, 0, 7)]; let c = rint(r, 1, 9);
+      while (c === a || c === 10 - a) c = rint(r, 1, 9);
+      return { A: 10, runes: [a, 10 - a, c] };
+    } },
+  { aMin: 11, aMax: 15,  repr: 'mixed',    golem: 'iron_golem',    dom: [10].concat(range(1, 6)),   // one 10, rest 1..6
+    build(r) { const o = pick3(r, 1, 6); return { A: rint(r, 11, 15), runes: [10, o[0], o[1]] }; } },
+  { aMin: 11, aMax: 20,  repr: 'mixed',    golem: 'iron_golem',    dom: range(2, 9),   // pair forced
+    build(r) { return { A: rint(r, 11, 20), runes: pick3(r, 2, 9) }; } },
+  { aMin: 11, aMax: 20,  repr: 'symbolic', golem: 'iron_golem',    dom: range(2, 9),
+    build(r) { return { A: rint(r, 11, 20), runes: pick3(r, 2, 9) }; } },
+  { aMin: 20, aMax: 50,  repr: 'symbolic', golem: 'granite_golem', dom: [10, 20, 30, 40, 50, 60].concat(range(1, 9)),   // tens and ones
+    build(r) {                                                           // a pair (ten + one, or ten + ten) plus one overshooting decoy
+      const pair = rint(r, 0, 1) ? [10 * rint(r, 1, 4), 10 * rint(r, 1, 4)] : [10 * rint(r, 1, 4), rint(r, 1, 9)], A = pair[0] + pair[1];
+      return { A: A, runes: [pair[0], pair[1], 10 * rint(r, Math.floor(A / 10) + 1, 6)] };
+    } },
+  { aMin: 20, aMax: 98,  repr: 'symbolic', golem: 'granite_golem', dom: range(10, 99).concat(range(1, 9)),   // two-digit and ones
+    build(r) {
+      const pair = [rint(r, 10, 60), rint(r, 0, 1) ? rint(r, 10, 60) : rint(r, 1, 9)], A = pair[0] + pair[1];
+      return { A: A, runes: [pair[0], pair[1], rint(r, Math.min(99, A + 1), 99)] };
+    } },
+];
+const MAX_RUNG = 8;
+
+// every non-empty subset of the three runes that sums to A, as sorted value keys ("3+7")
+function solutions(runes, A) {
+  const out = [];
+  for (let m = 1; m < 8; m++) {
+    let s = 0; const vals = [];
+    for (let i = 0; i < 3; i++) if (m >> i & 1) { s += runes[i]; vals.push(runes[i]); }
+    if (s === A) out.push({ mask: m, n: vals.length, key: vals.slice().sort((a, b) => a - b).join('+') });
+  }
+  return out;
+}
+function poolOk(rung, c, prev) {
+  const L = LADDER[rung], A = c.A, R = c.runes;
+  if (A < L.aMin || A > L.aMax) return false;
+  const sol = solutions(R, A); if (!sol.length) return false;                        // 1. an exact solution exists
+  if (rung >= 2 && (R[0] === R[1] || R[0] === R[2] || R[1] === R[2])) return false;  // distinct faces (rung 1 has too few values)
+  if (rung <= 3 && Math.max.apply(null, R) > A) return false;                         // 2. rungs 1-3: no overshoot possible
+  if (rung >= 5 && sol.some(s => s.n === 1)) return false;                            // 4. no single rune equals A
+  if (rung >= 7 && (R.filter(v => v > A).length !== 1 || !sol.every(s => s.n === 2))) return false;   // 3+5. a pair solves it; one rune overshoots alone
+  if (prev) {                                                                         // 6. never repeat the last golem
+    const same = prev.A === A && prev.runes.slice().sort((a, b) => a - b).join() === R.slice().sort((a, b) => a - b).join();
+    if (same) return false;
+    if (sol.every(s => prev.keys.indexOf(s.key) >= 0)) return false;                  //    nor a pool solved only the way the last one was
+  }
+  return true;
+}
+// Spec conflicts, resolved in favour of principles 1 and 3. "Triple forced" at rungs 7+ would let a child tap all
+// three runes and always win, so rungs 7-8 instead pair two runes against one decoy that overshoots A on its own
+// (rule 3). At rungs 4-6 the ladder's rune ranges cannot exceed A, so overshoot there comes from sums only.
+function genPool(rung, r, prev) {
+  const L = LADDER[rung];
+  for (let tries = 0; tries < 20000; tries++) {
+    const c = L.build(r); shuffle(c.runes, r);
+    if (poolOk(rung, c, prev)) { c.keys = solutions(c.runes, c.A).map(s => s.key); c.rung = rung; return c; }
+  }
+  throw new Error('genPool: no pool for rung ' + rung);   // never reached: the fuzz test proves it
+}
+// After an undershoot the golem has A' armour left. Keep the runes if some subset still makes A', otherwise deal
+// a fresh trio from the rung's values (plus small ones) that does, so the room can never be stuck.
+function remPool(rung, A, runes, r) {
+  if (solutions(runes, A).length) return runes;
+  const dom = LADDER[rung].dom.concat(range(1, Math.min(9, A))).filter(v => v <= A || rung > 3);
+  for (let tries = 0; tries < 4000; tries++) {
+    const c = [dom[rint(r, 0, dom.length - 1)], dom[rint(r, 0, dom.length - 1)], dom[rint(r, 0, dom.length - 1)]];
+    if (solutions(c, A).length) return c;
+  }
+  const d = dom.slice().sort((a, b) => b - a), pieces = []; let left = A;      // greedy fallback
+  while (left > 0 && pieces.length < 3) { const v = d.find(x => x <= left); pieces.push(v); left -= v; }
+  while (pieces.length < 3) pieces.push(d[d.length - 1]);
+  return shuffle(pieces, r);
+}
+
+/* ---- the room ---- */
+const UNDERSHOOT_FREE = 1;      // the first undershoot on a golem is the legal decomposition and costs no heart; more do
+const KNIGHT_HOME = 55, KNIGHT_HIT = 182, GOLEM_X = 214, GOLEM_Y = 110, BAR_X = 150;
+const RUNE_X = [245, 271, 297];  // rune faces (16 x 14); hit boxes are 26 x 24 so they stay above 44 CSS px at scale 2
+
+const Combat = {
+  id: 'combat', standard: '1.OA.C.6',
+  rung: 1, hearts: 3, gi: 0, golem: null, prev: null, phase: 'enter', pt: 0, kx: KNIGHT_HOME, rng: null,
+  fx: [], shake: [0, 0, 0], flash: 0, lift: 0, golemDx: 0, golemHit: 0, clean: [], log: [], heartShake: 0, fade: 0, outcome: null,
+  get repr() { return LADDER[this.rung].repr; },
+
+  init(rung, seed) {
+    if (seed != null || !this.rng) this.rng = makeRng(seed != null ? seed : (Math.random() * 4294967296) >>> 0);
+    this.rung = Math.max(1, Math.min(MAX_RUNG, rung || 1));
+    this.hearts = 3; this.gi = 0; this.prev = null; this.clean = []; this.fx = []; this.lift = 0; this.kx = KNIGHT_HOME;
+    this.flash = 0; this.fade = 0; this.golemDx = 70; this.outcome = null;
+    this.newGolem(); this.setPhase('enter');
+  },
+  newGolem() {
+    const c = genPool(this.rung, this.rng, this.prev); this.prev = c;
+    this.golem = { A0: c.A, A: c.A, runes: c.runes.slice(), lit: [false, false, false], over: 0, under: 0, type: LADDER[this.rung].golem };
+    this.shake = [0, 0, 0];
+  },
+  setPhase(p) { this.phase = p; this.pt = 0; },
+  load() { const G = this.golem; let t = 0; for (let i = 0; i < 3; i++) if (G.lit[i]) t += G.runes[i]; return t; },
+
+  /* ---- input ---- */
+  hitRune(x, y) {            // 26 x 24 boxes, 4 px forgiveness, nearest centre wins
+    let best = -1, bd = 1e9;
+    for (let i = 0; i < 3; i++) {
+      const cx = RUNE_X[i] + 8; if (x < cx - 13 - 4 || x > cx + 13 + 4 || y > 28) continue;
+      const d = Math.abs(x - cx); if (d < bd) { bd = d; best = i; }
+    }
+    return best;
+  },
+  onTap(x, y) {
+    if (this.phase === 'clear' && this.lift >= 40) {                       // the arrow: go on to a fresh room
+      if (x > 120 && x < 200 && y > 60 && y < 142) this.init(this.rung);
+      return;
+    }
+    if (this.phase !== 'idle') return;
+    const G = this.golem, i = this.hitRune(x, y);
+    if (i >= 0) {
+      if (G.lit[i]) { G.lit[i] = false; return; }
+      if (this.rung <= 3 && this.load() + G.runes[i] > G.A) { this.shake[i] = 14; return; }   // rungs 1-3: overshoot is impossible
+      G.lit[i] = true; return;
+    }
+    if (x > GOLEM_X - 6 && x < GOLEM_X + 46 && y > GOLEM_Y - 8 && y < 146 && this.load() > 0) this.commit();
+  },
+  commit() {
+    const G = this.golem, T = this.load();
+    this.outcome = { T: T, kind: T === G.A ? 'exact' : T < G.A ? 'under' : 'over', mask: G.lit.slice() };
+    this.setPhase('lunge');
+  },
+
+  /* ---- logic + animation, fixed 60 Hz ---- */
+  update() {
+    this.pt++;
+    for (let i = 0; i < 3; i++) if (this.shake[i] > 0) this.shake[i]--;
+    if (this.flash > 0) this.flash--; if (this.heartShake > 0) this.heartShake--; if (this.golemHit > 0) this.golemHit--;
+    const G = this.golem, o = this.outcome;
+    switch (this.phase) {
+      case 'enter':                                                       // new golem steps in from the right
+        this.golemDx = Math.max(0, 70 - this.pt * 4); if (this.golemDx === 0) this.setPhase('idle'); break;
+      case 'lunge':
+        this.kx = KNIGHT_HOME + Math.min(1, this.pt / 22) * (KNIGHT_HIT - KNIGHT_HOME); if (this.pt >= 22) this.setPhase('strike'); break;
+      case 'strike':
+        if (this.pt === 4) {
+          this.golemHit = 10;
+          if (o.kind === 'exact') this.shatter();
+          if (o.kind === 'over') { this.sparks(); this.loseHeart(); }
+        }
+        if (this.pt >= 12) this.setPhase(o.kind === 'exact' ? 'shatter' : o.kind === 'under' ? 'crumble' : 'clang');
+        break;
+      case 'crumble':
+        if (this.pt === 1) this.crumble();
+        if (this.pt >= 30) {
+          G.A -= o.T; G.under++; G.lit = [false, false, false];
+          G.runes = remPool(this.rung, G.A, G.runes, this.rng);
+          this.setPhase('retaliate');
+        } break;
+      case 'retaliate':                                                   // the golem lunges at the knight, then settles
+        this.golemDx = -Math.sin(Math.min(1, this.pt / 28) * Math.PI) * 26;
+        if (this.pt === 14) { this.flash = 9; if (G.under > UNDERSHOOT_FREE) this.loseHeart(); }
+        if (this.pt >= 28) { this.golemDx = 0; this.setPhase('return'); } break;
+      case 'clang':
+        if (this.pt === 1) G.over++;
+        if (this.pt === 2) { this.flash = 9; }
+        if (this.pt >= 30) { G.lit = [false, false, false]; this.setPhase('return'); } break;
+      case 'shatter':
+        if (this.pt >= 96) {
+          this.clean.push(G.over === 0 && G.under <= UNDERSHOOT_FREE);
+          this.fx = [];
+          if (++this.gi >= 3) { this.roomClear(); } else { this.newGolem(); this.golemDx = 70; this.setPhase('return2'); }
+        } break;
+      case 'return': case 'return2':
+        this.kx += (KNIGHT_HOME - this.kx) * 0.22;
+        if (this.pt >= 16) {
+          this.kx = KNIGHT_HOME;
+          if (this.hearts <= 0) this.setPhase('reset');
+          else this.setPhase(this.phase === 'return2' ? 'enter' : 'idle');
+        } break;
+      case 'reset':                                                       // out of hearts: same room, one rung lower, never the map
+        this.fade = this.pt < 25 ? this.pt / 25 : Math.max(0, 1 - (this.pt - 25) / 25);
+        if (this.pt === 25) {
+          this.log.push({ rung: this.rung, clean: false, reset: true, golems: this.gi });
+          const lower = Math.max(1, this.rung - 1); this.init(lower); this.fade = 1; this.phase = 'reset'; this.pt = 25;
+        }
+        if (this.pt >= 50) { this.fade = 0; this.setPhase('enter'); } break;
+      case 'clear':
+        if (this.lift < 40) this.lift += 1; break;
+    }
+    for (const f of this.fx) f.t++;
+  },
+  loseHeart() { if (this.hearts > 0) this.hearts--; this.heartShake = 14; },
+  roomClear() {
+    const clean = this.clean.length === 3 && this.clean.every(Boolean);
+    this.log.push({ rung: this.rung, clean: clean, reset: false, hearts: this.hearts, golems: 3 });
+    this.lift = 0; this.kx = KNIGHT_HOME; this.setPhase('clear');
+  },
+  sparks() { for (let i = 0; i < 8; i++) this.fx.push({ k: 'spark', t: 0, x: BAR_X + this.outcome.T * this.unit(), y: 91, vx: (i - 3.5) * 0.7, vy: -1.2 - (i % 3) * 0.5 }); },
+  unit() { return this.repr === 'symbolic' ? 100 / this.golem.A0 : 5; },
+  crumble() {                                                             // T blocks fall off the armour bar
+    const G = this.golem, T = this.outcome.T, u = this.unit(), n = this.repr === 'symbolic' ? Math.min(T, 12) : T;
+    for (let i = 0; i < n; i++) this.fx.push({ k: 'chunk', t: 0, x: BAR_X + (this.repr === 'symbolic' ? i * (T * u / n) : i * u), y: 97, vx: (this.rng() - 0.5) * 1.2, vy: -0.8 - this.rng() * 0.6, w: this.repr === 'symbolic' ? Math.max(2, T * u / n) : 4 });
+  },
+  shatter() {                                                             // exactly A fragments fly apart, settle in a counted row
+    const G = this.golem, A = G.A, pal = CHAR_SPRITES[G.type].pal, cols = [pal['2'], pal['3'], pal['4'], pal['0']];
+    const pitch = A <= 30 ? 5 : A <= 60 ? 4 : 3, sz = A <= 30 ? 3 : 2, x0 = Math.round(160 - (A * pitch) / 2);
+    for (let i = 0; i < A; i++)
+      this.fx.push({ k: 'frag', t: -((i * 7) % 11), sx: GOLEM_X + 20, sy: GOLEM_Y + 16, tx: x0 + i * pitch, ty: 146, hop: 16 + (i * 13) % 22, sz: sz, c: cols[i % 4] });
+    this.golem.gone = true;
+  },
+  isClear() { return this.phase === 'clear'; },
+
+  /* ---- drawing ---- */
+  drawKeep() {
+    g.rect(0, 0, W, H, PALETTE.K);
+    g.sprite('wall', 0, 24); g.sprite('ground', 0, 142);
+    g.sprite('gate', 119, 24);
+    if (this.lift > 0) {                                                  // portcullis rises when the room is cleared
+      ctx.save(); ctx.beginPath(); ctx.rect(131, 24, 62, 118); ctx.clip();
+      g.rect(131, 24, 62, 118, '#181C2E');
+      ctx.drawImage(ART.gate.c, 12, 0, 62, 118, 131, 24 - Math.round(this.lift * 1.6), 62, 118);
+      ctx.restore();
+    }
+    g.sprite('banner', 94, 26); g.sprite('window', 19, 32); g.sprite('window', 251, 32);
+    [[11, 46, 0], [301, 46, 5]].forEach(function (t) {
+      g.sprite('torch', t[0], t[1] + 14); g.sprite(framesAt(6, t[2]) % 2 ? 'flame1' : 'flame0', t[0], t[1] + 3);
+    });
+  },
+  drawBars() {
+    const G = this.golem, u = this.unit(), blocks = this.repr !== 'symbolic', T = this.load(), A = G.A;
+    const maxLen = Math.max(A, T) * u, pw = Math.min(W - BAR_X + 4, maxLen + 14);
+    g.rect(BAR_X - 8, 80, Math.max(pw, 40), 30, '#141428'); g.rect(BAR_X - 8, 80, Math.max(pw, 40), 1, '#544C7C');
+    const bounce = this.phase === 'clang' ? -Math.round(Math.abs(Math.sin(this.pt / 30 * Math.PI * 2)) * 6 * (1 - this.pt / 30)) : 0;
+    const by = 85 + bounce;
+    // blade: gold crossguard, then T units; anything past the armour is tinted
+    if (T > 0 || this.phase === 'idle') { g.rect(BAR_X - 6, by - 2, 4, 10, PALETTE.G); g.rect(BAR_X - 3, by - 2, 1, 10, PALETTE.g); }
+    if (blocks) for (let i = 0; i < T; i++) g.rect(BAR_X + i * u, by, 4, 6, i < A ? PALETTE.S : PALETTE.O);
+    else if (T > 0) { const w = Math.round(T * u), a = Math.round(A * u); g.rect(BAR_X, by, Math.min(w, a), 6, PALETTE.S); if (w > a) g.rect(BAR_X + a, by, w - a, 6, PALETTE.O); }
+    // armour bar
+    const crumbling = this.phase === 'crumble', T2 = crumbling ? this.outcome.T : 0;
+    if (!G.gone) {
+      if (blocks) for (let i = crumbling ? T2 : 0; i < A; i++) g.rect(BAR_X + (i - (crumbling && this.pt > 24 ? T2 : 0)) * u, 97, 4, 6, PALETTE.M);
+      else { const a = Math.round(A * u), cut = crumbling ? Math.round(T2 * u) : 0; g.rect(BAR_X + cut, 97, a - cut, 6, PALETTE.M); }
+    }
+  },
+  runeFace(i, x, y) {
+    const G = this.golem, v = G.runes[i], lit = G.lit[i], r = this.repr;
+    const edge = lit ? PALETTE.G : PALETTE.d, face = lit ? PALETTE.S : PALETTE.M;
+    const dx = this.shake[i] > 0 ? ((this.shake[i] >> 1) % 2 ? 2 : -2) : 0; x += dx;
+    g.rect(x, y, 16, 14, PALETTE.K); g.rect(x + 1, y + 1, 14, 12, edge); g.rect(x + 2, y + 2, 12, 10, face);
+    if (r === 'concrete') {                                              // blocks only: dots, no numeral
+      const rows = v <= 3 ? [v] : [3, v - 3];
+      rows.forEach(function (n, ri) {
+        const y0 = y + (rows.length === 1 ? 5 : 3 + ri * 4), x0 = x + 2 + ((12 - (n * 4 - 1)) >> 1);
+        for (let k = 0; k < n; k++) g.rect(x0 + k * 4, y0, 3, 3, PALETTE.K);
+      });
+    } else {
+      const sc = String(v).length > 1 ? 1 : 2, w = g.textWidth(v, sc);
+      g.text(v, x + ((16 - w) >> 1), y + (sc === 2 ? 2 : 5), PALETTE.K, sc);
+    }
+  },
+  drawPlate() {
+    const G = this.golem, x = GOLEM_X + 7 + Math.round(this.golemDx), y = GOLEM_Y + 14;
+    if (this.repr === 'concrete') {                                       // blocks only: A little blocks, no numeral
+      g.rect(x, y, 26, 14, PALETTE.K); g.rect(x + 1, y + 1, 24, 12, PALETTE.W);
+      for (let k = 0; k < G.A; k++) g.rect(x + 2 + (k % 5) * 5, y + 2 + ((k / 5) | 0) * 5, 4, 4, PALETTE.K);
+    } else drawPlate(x, y, G.A, 2);
+  },
+  draw() {
+    this.drawKeep();
+    const G = this.golem, ph = this.phase;
+    // golem
+    if (!G.gone) {
+      const gx = GOLEM_X + Math.round(this.golemDx), hitFrame = this.golemHit > 0 || ph === 'crumble';
+      g.sprite(G.type + (hitFrame ? '.hit' : '') + '.x2', gx, GOLEM_Y + (hitFrame ? 2 : 0));   // hit frame is 2 px shorter: keep the feet down
+      this.drawPlate();
+    }
+    // knight
+    const run = ph === 'lunge' || ph === 'return' || ph === 'return2';
+    let kn = 'knight', ky = 115, kxx = Math.round(this.kx);
+    if (ph === 'strike') kn = 'knight.strike';
+    else if (ph === 'clang') { kn = 'knight.strike'; kxx -= Math.round(Math.min(this.pt, 8) * 0.8); }
+    else if (run) kn = framesAt(8) % 2 ? 'knight.walk' : 'knight';
+    else kn = framesAt(2) % 2 ? 'knight.idle2' : 'knight';
+    if (this.flash > 0 && this.flash % 3 !== 0) kn += '.white';
+    const back = ph === 'return' || ph === 'return2';
+    g.sprite(kn, kxx, ky, back);
+    this.drawFx();
+    if (ph !== 'clear') this.drawBars();
+    // HUD
+    g.sprite('hudbar', 0, 0);
+    for (let i = 0; i < 3; i++) g.sprite(i < this.hearts ? 'heart_full' : 'heart_empty', 7 + i * 9, 7 + (this.heartShake > 0 && i === this.hearts ? (this.heartShake % 4 < 2 ? -1 : 1) : 0));
+    for (let i = 0; i < 5; i++) g.sprite('bdim', 43 + i * 16, 3);
+    for (let i = 0; i < 3; i++) this.runeFace(i, RUNE_X[i], 4);
+    // cleared: an arrow to go on (a big target, no words)
+    if (ph === 'clear' && this.lift >= 40) {
+      const bob = framesAt(3) % 2;
+      ctx.fillStyle = PALETTE.K; ctx.fillRect(139, 95 + bob, 42, 24);
+      ctx.fillStyle = PALETTE.G; ctx.fillRect(141, 97 + bob, 38, 20);
+      ctx.fillStyle = PALETTE.K; ctx.fillRect(148, 105 + bob, 14, 4); ctx.fillRect(160, 101 + bob, 3, 12); ctx.fillRect(163, 103 + bob, 3, 8); ctx.fillRect(166, 105 + bob, 3, 4);
+    }
+    if (this.fade > 0) { ctx.fillStyle = 'rgba(14,13,26,' + this.fade + ')'; ctx.fillRect(0, 0, W, H); }
+  },
+  drawFx() {
+    for (const f of this.fx) {
+      if (f.t < 0) continue;
+      if (f.k === 'frag') {
+        const p = Math.min(1, f.t / 40), e = 1 - (1 - p) * (1 - p);
+        const x = f.sx + (f.tx - f.sx) * e, y = f.sy + (f.ty - f.sy) * e - Math.sin(p * Math.PI) * f.hop;
+        const alpha = f.t > 76 ? Math.max(0, 1 - (f.t - 76) / 20) : 1;
+        ctx.globalAlpha = alpha; g.rect(x, y, f.sz, f.sz, f.c); g.rect(x, y + f.sz - 1, f.sz, 1, PALETTE.K); ctx.globalAlpha = 1;
+      } else if (f.k === 'chunk') {
+        const x = f.x + f.vx * f.t, y = f.y + f.vy * f.t + 0.12 * f.t * f.t; if (y < 150) g.rect(x, y, f.w, 6, PALETTE.M);
+      } else if (f.k === 'spark') {
+        const x = f.x + f.vx * f.t, y = f.y + f.vy * f.t + 0.1 * f.t * f.t; if (f.t < 18) g.rect(x, y, 2, 2, f.t % 4 < 2 ? PALETTE.Y : PALETTE.O);
+      }
+    }
+  },
+};
 
 /* ============================== SCENES ============================================= */
 // animation clocks (spec timing), in 60 Hz ticks
@@ -1103,6 +1456,11 @@ const Scenes = {
   },
 };
 Scenes.sheet.hud = null;
+Scenes.combat = {
+  get id() { return Combat.id + ' ' + Combat.phase; }, get standard() { return Combat.standard; },
+  get rung() { return Combat.rung + ' hp' + Combat.hearts + ' g' + (Combat.gi + 1) + ' A' + (Combat.golem ? Combat.golem.A : '-'); },
+  get repr() { return Combat.repr; }, draw() { Combat.draw(); },
+};
 
 /* ============================== DEBUG OVERLAY ====================================== */
 function drawDebug(scene) {
@@ -1117,7 +1475,7 @@ function drawDebug(scene) {
 }
 
 function draw() {
-  const scene = state.scene === 'sheet' ? Scenes.sheet : Scenes.combatStatic;
+  const scene = state.scene === 'sheet' ? Scenes.sheet : state.scene === 'static' ? Scenes.combatStatic : Scenes.combat;
   scene.draw();
   if (DEBUG) drawDebug(scene);
 }
@@ -1126,7 +1484,20 @@ function draw() {
 function boot() {
   bakeAll();
   resize();
-  if (DEBUG) window.KK = { state: state, ART: ART, scenes: Scenes, draw: draw, resize: resize };
+  const rung0 = DEBUG ? parseInt(params.get('rung'), 10) || 1 : 1;
+  Combat.init(rung0, DEBUG && params.get('seed') ? parseInt(params.get('seed'), 10) : null);
+  if (DEBUG) {
+    window.KK = {
+      state: state, ART: ART, scenes: Scenes, draw: draw, resize: resize, Combat: Combat,
+      LADDER: LADDER, genPool: genPool, remPool: remPool, solutions: solutions, makeRng: makeRng,
+      setRung(n, seed) { Combat.init(n, seed); },
+      jumpToRoom(id) { if (id === 'combat') Combat.init(Combat.rung); },
+      grantBadge() {}, wipe() { Combat.init(1); },                    // badges and saves arrive in M3/M4
+      step(n) { for (let i = 0; i < (n || 1); i++) { state.frame++; state.t++; Combat.update(); } draw(); },
+      tap(x, y) { onTap(x, y); },
+    };
+    document.addEventListener('keydown', function (e) { if (e.key >= '1' && e.key <= '8') Combat.init(+e.key); });   // debug rung picker
+  }
   requestAnimationFrame(loop);
 }
 boot();
