@@ -15,7 +15,7 @@ let fail = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); i
     return { phase: r.phase, ph: r.ph, done: r.done.slice(), hearts: r.hearts, minHit: minHit[0] };
   }, until);
   // not reachable below eight badges
-  await p.evaluate(() => { KK.wipe(); }); ok(!(await p.evaluate(() => KK.Game.enterRoom('dragon'))), 'the treasury is closed below 8 badges');
+  await p.evaluate(() => { KK.wipe(); }); ok(!!(await p.evaluate(() => KK.Game.enterRoom('dragon'))), 'the treasury is open from the start');
   // a whole fight, played perfectly
   await setup(); await p.evaluate(() => KK.jumpToRoom('dragon'));
   const r = await play('clear');

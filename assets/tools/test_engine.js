@@ -57,7 +57,7 @@ let fail = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); i
   // map: floors unlock by badge count
   await p.evaluate(() => { KK.Save.persist = () => {}; }); await p.reload(); await p.waitForTimeout(150);
   const need = await p.evaluate(() => KK.Game.floorOpen ? [0, 1, 2, 3].map(f => KK.Game.floorOpen(f)) : null);
-  ok(!need || (need[0] && !need[1] && !need[2] && !need[3]), 'only the ground floor is open at 0 badges');
+  ok(!need || need.every(Boolean), 'every floor is open from the start');
   // full room through the engine -> map
   await p.evaluate(() => { KK.wipe(); KK.jumpToRoom('combat'); KK.step(1); });
   ok(await p.evaluate(() => KK.Game.mode === 'room'), 'jumpToRoom enters the room');

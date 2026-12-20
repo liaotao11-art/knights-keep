@@ -16,7 +16,7 @@ const STUBS = () => {
   const E = (f, a) => p.evaluate(f, a);
   // ---- audio ----
   ok(await E(() => window.__ctx === 0), 'no AudioContext before a gesture');
-  await p.mouse.click(640, 400); await p.waitForTimeout(100);
+  await p.mouse.click(20, 400); await p.waitForTimeout(100);
   ok(await E(() => window.__ctx === 1), 'AudioContext created on the first touch');
   let n0 = await E(() => window.__osc); await E(() => KK.Sfx.play('success')); ok((await E(() => window.__osc)) - n0 === 4, 'success is four notes');
   n0 = await E(() => window.__osc); await E(() => KK.Sfx.play('fanfare')); ok((await E(() => window.__osc)) - n0 === 8, 'fanfare is eight notes');

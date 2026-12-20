@@ -1058,12 +1058,12 @@ const BADGE_ORDER = CURRICULUM.map(c => c.badge);
 // One localStorage key. Every read and write is in try/catch; if storage throws or is gone, the game runs from
 // memory and says nothing to the child. An unknown or missing version starts fresh rather than guessing.
 const SAVE_KEY = 'knights-keep-v1';
-const COMBAT_CODE = '1.OA.C.6', COMBAT_FLOOR = 2;   // the Combat Hall starts at rung 2 (sums to 10, mixed blocks): rung 1 is for warm-up golems only
+const COMBAT_CODE = '1.OA.C.6', SKILL_FLOOR = 2;     // every room starts at rung 2 and never falls below it; rung 1 only appears as the occasional easier warm-up task
 const COMBAT_GOLEMS = 5;                              // golems per Combat room (was 3): a longer fight
 const Save = {
   data: null,
   newSkill(code) {
-    return { code: code, rung: code === COMBAT_CODE ? COMBAT_FLOOR : 1, repr: 'concrete', recent: [], cleanTotal: 0, lastSeen: 0, masteredOn: null, days: [],
+    return { code: code, rung: SKILL_FLOOR, repr: 'concrete', recent: [], cleanTotal: 0, lastSeen: 0, masteredOn: null, days: [],
              targetClean: 0, targetDays: [], demoteStreak: 0, lateFails: 0, reactivated: false, rotAt: 0 };
   },
   fresh(now) {
@@ -1086,7 +1086,7 @@ const Save = {
     const sk = raw.skills && typeof raw.skills === 'object' ? raw.skills : {};   // codes not in CURRICULUM are dropped; new ones start at rung 1
     CURRICULUM.forEach(function (c) {
       const s = sk[c.code]; if (!s || typeof s !== 'object') return; const o = d.skills[c.code];
-      o.rung = Math.round(num(s.rung, 1, MAX_RUNG, 1)); if (c.code === COMBAT_CODE && o.rung < COMBAT_FLOOR) o.rung = COMBAT_FLOOR; o.repr = ['concrete', 'mixed', 'symbolic'].indexOf(s.repr) >= 0 ? s.repr : 'concrete';
+      o.rung = Math.round(num(s.rung, 1, MAX_RUNG, 1)); if (o.rung < SKILL_FLOOR) o.rung = SKILL_FLOOR; o.repr = ['concrete', 'mixed', 'symbolic'].indexOf(s.repr) >= 0 ? s.repr : 'concrete';
       o.recent = Array.isArray(s.recent) ? s.recent.filter(x => x === 0 || x === 1).slice(-7) : [];
       o.cleanTotal = num(s.cleanTotal, 0, 1e9, 0); o.lastSeen = num(s.lastSeen, 0, 1e15, 0);
       o.masteredOn = typeof s.masteredOn === 'number' ? s.masteredOn : null;
@@ -1115,7 +1115,7 @@ const Skills = {
   owner(code) { return Save.data.skills[CUR[code].ladderOf || code]; },     // the record whose rung ladder this skill follows
   rungOf(code) { return Skills.owner(code).rung; },
   reprOf(code) { return Skills.owner(code).repr; },
-  window(code) { if (code !== COMBAT_CODE) return { n: 5, k: 4 }; const r = Skills.rungOf(code); return r === 3 ? { n: 7, k: 6 } : r <= 2 ? { n: 4, k: 3 } : { n: 5, k: 4 }; },   // make-ten rung is held longer
+  window(code) { const r = Skills.rungOf(code); if (code === COMBAT_CODE && r === 3) return { n: 7, k: 6 }; return r <= 2 ? { n: 4, k: 3 } : { n: 5, k: 4 }; },   // make-ten rung is held longer
   isMastered(code) { return Save.data.skills[code].masteredOn !== null; },
   isActive(code) { const r = Save.data.skills[code]; return r.masteredOn === null || r.reactivated; },
 
@@ -1140,7 +1140,7 @@ const Skills = {
     const cleans = own.recent.filter(Boolean).length, tail = own.recent.slice(-3);
     const fade = CUR[own.code].fade;
     if (cleans >= w.k && own.rung < MAX_RUNG && baseRung >= own.rung) { own.rung++; own.recent = []; own.demoteStreak = 0; ev.promoted = true; }
-    else if (tail.length === 3 && tail.every(x => x === 0) && own.rung > (own.code === COMBAT_CODE ? COMBAT_FLOOR : 1)) {
+    else if (tail.length === 3 && tail.every(x => x === 0) && own.rung > SKILL_FLOOR) {
       own.rung--; own.recent = []; own.demoteStreak++; ev.demoted = true;
       if (own.repr === 'symbolic' && own.demoteStreak >= 2) own.repr = 'mixed';          // symbolic falls back to mixed after two demotions
     }
@@ -1641,7 +1641,7 @@ const ROOM_DEFS = [
   { id: 'toll',    floor: 2, slot: 0, icon: 'coin' },    { id: 'armoury', floor: 2, slot: 1, icon: 'roundels' }, { id: 'moat',    floor: 2, slot: 2, icon: 'bridge' },
   { id: 'ledger',  floor: 2, slot: 3, icon: 'bars' },    { id: 'dragon',  floor: 3, slot: 0, icon: 'flame' },
 ];
-const FLOOR_NEED = [0, 2, 5, 8], FLOOR_COUNT = [3, 3, 4, 1], FLOOR_TOP = [141, 102, 63, 24];   // top y of each 39-px floor band
+const FLOOR_NEED = [0, 0, 0, 0], FLOOR_COUNT = [3, 3, 4, 1], FLOOR_TOP = [141, 102, 63, 24];   // top y of each 39-px floor band
 /* ============================== THE OTHER ROOMS (M5) =============================== */
 // Nine more rooms on one small kit. Each room is { id, code, make(rung) -> task, buttons() -> [{id,x,y,w,h}],
 // press(id), hint() -> id (debug/tests only), scene() } and the kit supplies the loop around it: three or fewer tasks,
@@ -2820,9 +2820,19 @@ const STANDARDS = {
   '1.G.A.1': ['Shapes and equal shares', 'Build shields: name shapes, cut into halves, thirds and fourths, and colour the shares.'],
   '1.MD.C.4': ['Organise and read data', 'Sort items into a bar chart, then answer a question about it by choosing a door.'],
 };
+const ROOM_INFO = {
+  combat: { name: 'Combat Hall', mark: 'a sword' }, gate: { name: 'Counterweight Gate', mark: 'a pair of scales' }, forge: { name: 'Heraldry Forge', mark: 'a shield in four parts' },
+  stair: { name: 'Crumbling Stair', mark: 'steps' }, gallery: { name: 'Long Gallery', mark: 'a boot' }, clock: { name: 'Clock Tower', mark: 'a clock' },
+  toll: { name: 'Toll Gate', mark: 'a coin' }, armoury: { name: 'Armoury', mark: 'rows of round dots' }, moat: { name: 'Moat Crossing', mark: 'a bridge' },
+  ledger: { name: 'Ledger', mark: 'bars of different heights' }, dragon: { name: 'The Dragon', mark: 'a flame' },
+};
 const Parent = {
   el: null, open: false, confirm: false,
-  word(c) { const r = Save.data.skills[c.code]; if (r.masteredOn !== null) return 'mastered'; if (r.rung >= c.target) return 'solid'; if (r.rung >= 2 || r.cleanTotal >= 3) return 'getting there'; return 'just starting'; },
+  where(rd) {      // how to find the room on the map: floor, position and the picture on its door
+    const n = FLOOR_COUNT[rd.floor], pos = n === 1 ? 'the only door' : n === 3 ? ['left door', 'middle door', 'right door'][rd.slot] : ['far left door', 'second door from the left', 'second door from the right', 'far right door'][rd.slot];
+    return ['Ground floor', 'First floor up', 'Second floor up', 'Top floor'][rd.floor] + ', ' + pos + ', marked with ' + ROOM_INFO[rd.id].mark;
+  },
+  word(c) { const r = Save.data.skills[c.code]; if (r.masteredOn !== null) return 'mastered'; if (r.rung >= c.target) return 'solid'; if (r.rung > SKILL_FLOOR || r.cleanTotal >= 3) return 'getting there'; return 'just starting'; },
   build() {
     const el = document.createElement('div'); el.id = 'parent'; el.setAttribute('role', 'dialog');
     el.style.cssText = 'display:none;position:fixed;left:0;top:0;right:0;bottom:0;background:#fff;color:#111;font:16px/1.4 system-ui,-apple-system,sans-serif;overflow:auto;z-index:10;padding:16px 20px;-webkit-overflow-scrolling:touch';
@@ -2837,14 +2847,18 @@ const Parent = {
     const h = (t, tag) => { const e = document.createElement(tag || 'div'); e.textContent = t; return e; };
     const top = h('', 'div'); top.style.cssText = 'display:flex;justify-content:space-between;align-items:center'; top.appendChild(h('What he is working on', 'h2')); top.lastChild.style.margin = '0';
     top.appendChild(this.btn('Close', () => Parent.hide(), '#ddd')); el.appendChild(top);
-    CURRICULUM.forEach(c => {
-      const r = Save.data.skills[c.code], d = STANDARDS[c.code] || ['', ''], card = document.createElement('div'); card.style.cssText = 'border-top:1px solid #bbb;padding:8px 0';
-      const t = h(c.code + ' \u2014 ' + d[0]); t.style.fontWeight = '700'; card.appendChild(t);
-      card.appendChild(h(d[1])); const w = h('Where he is: ' + this.word(c)); card.appendChild(w);
-      card.appendChild(h('Last practised: ' + (r.lastSeen ? new Date(r.lastSeen).toLocaleDateString() : 'not yet'))); el.appendChild(card);
+    ROOM_DEFS.forEach(rd => {
+      const info = ROOM_INFO[rd.id], codes = CURRICULUM.filter(c => c.room === rd.id); if (!info || !codes.length) return;
+      const hd = h(info.name + ' \u2014 ' + this.where(rd)); hd.style.cssText = 'font-weight:700;font-size:18px;margin-top:14px;padding:6px 8px;background:#e8e8f4;border-radius:6px'; el.appendChild(hd);
+      codes.forEach(c => {
+        const r = Save.data.skills[c.code], d = STANDARDS[c.code] || ['', ''], card = document.createElement('div'); card.style.cssText = 'border-top:1px solid #bbb;padding:8px 0 8px 10px';
+        const t = h(c.code + ' \u2014 ' + d[0]); t.style.fontWeight = '700'; card.appendChild(t);
+        card.appendChild(h('What he is learning: ' + d[1])); const w = h('Where he is: ' + this.word(c)); card.appendChild(w);
+        card.appendChild(h('Last practised: ' + (r.lastSeen ? new Date(r.lastSeen).toLocaleDateString() : 'not yet'))); el.appendChild(card);
+      });
     });
     const dr = Save.data.dragon; const dd = document.createElement('div'); dd.style.cssText = 'border-top:1px solid #bbb;padding:8px 0';
-    dd.appendChild(h('The dragon', 'b')); dd.appendChild(h(dr.defeated ? 'He has beaten the dragon.' : 'Not beaten yet. It uses three skills he has already practised.')); el.appendChild(dd);
+    dd.appendChild(h('The Dragon \u2014 ' + this.where(ROOM_DEFS.filter(x => x.id === 'dragon')[0]), 'b')); dd.appendChild(h(dr.defeated ? 'He has beaten the dragon.' : 'Not beaten yet. It uses three skills he has already practised.')); el.appendChild(dd);
     const box = document.createElement('div'); box.style.cssText = 'border-top:2px solid #222;padding-top:10px;margin-top:6px';
     const tog = (label, on, fn) => { const b = this.btn(label + ': ' + (on ? 'on' : 'off'), () => { fn(); Save.persist(); Parent.render(); }); b.setAttribute('aria-pressed', on ? 'true' : 'false'); return b; };
     box.appendChild(tog('Sound muted', S.mute, () => { S.mute = !S.mute; Sfx.setMute(S.mute); }));
