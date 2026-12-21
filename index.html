@@ -993,7 +993,7 @@ function toInternal(ev) {
 cv.addEventListener('pointerdown', function (ev) {
   ev.preventDefault(); const p = toInternal(ev); pointer.down = true; pointer.x = p.x; pointer.y = p.y;
   Sfx.init(); Sfx.resume();                                   // Safari starts audio only inside a gesture
-  Hold.on = state.scene === 'game' && shieldHit(p.x, p.y); Hold.ticks = 0; Hold.fired = false;
+  Hold.on = state.scene === 'game' && Game.mode !== 'title' && shieldHit(p.x, p.y); Hold.ticks = 0; Hold.fired = false;
 }, { passive: false });
 cv.addEventListener('pointerup', function (ev) {
   ev.preventDefault(); Hold.on = false; if (Hold.fired) { Hold.fired = false; pointer.down = false; return; }
@@ -2915,6 +2915,97 @@ const roomDef = id => ROOM_DEFS.filter(r => r.id === id)[0];
 const doorCx = d => { const n = FLOOR_COUNT[d.floor]; return Math.round(W * (d.slot + 0.5) / n); };
 const doorBottom = d => FLOOR_TOP[d.floor] + 36;
 
+/* ============================== TITLE SCREEN ======================================= */
+// The first screen: logo, castle at dusk, the knight in front. One tap anywhere goes to the map. No words to read.
+const TITLE_FONT = {   // 5-wide block capitals for the logo (letters only exist here; in-game numbers use the digit font)
+  K: ['#..##', '#.##.', '###..', '##...', '###..', '#.##.', '#..##'], N: ['##..#', '##..#', '###.#', '#.###', '#..##', '#..##', '#...#'],
+  I: ['#####', '..#..', '..#..', '..#..', '..#..', '..#..', '#####'], G: ['.###.', '#...#', '#....', '#.###', '#...#', '#...#', '.###.'],
+  H: ['#...#', '#...#', '#...#', '#####', '#...#', '#...#', '#...#'], T: ['#####', '..#..', '..#..', '..#..', '..#..', '..#..', '..#..'],
+  "'": ['##', '##', '#.', '..', '..', '..', '..'], S: ['.####', '#....', '#....', '.###.', '....#', '....#', '####.'],
+  E: ['#####', '#....', '#....', '####.', '#....', '#....', '#####'], P: ['####.', '#...#', '#...#', '####.', '#....', '#....', '#....'],
+};
+const Title = {
+  word(str, y, sc) {                                          // chunky gold lettering: dark outline, gold face, light top edge, deep bottom edge
+    let w = -1; for (const ch of str) w += TITLE_FONT[ch][0].length + 1; w *= sc; let x = Math.round((W - w) / 2);
+    const cells = [];
+    for (const ch of str) { const gl = TITLE_FONT[ch]; for (let j = 0; j < 7; j++) for (let i = 0; i < gl[j].length; i++) if (gl[j][i] === '#') cells.push([x + i * sc, y + j * sc, ch, i, j]); x += (gl[0].length + 1) * sc; }
+    const has = (cx, cy) => cells.some(c => c[0] === cx && c[1] === cy);
+    cells.forEach(c => g.rect(c[0] - 1, c[1] - 1 + 3, sc + 2, sc + 2, PALETTE.K));            // drop shadow
+    cells.forEach(c => g.rect(c[0] - 1, c[1] - 1, sc + 2, sc + 2, PALETTE.K));                // outline
+    cells.forEach(c => { g.rect(c[0], c[1], sc, sc, PALETTE.G);
+      if (!has(c[0], c[1] - sc)) g.rect(c[0], c[1], sc, 1, PALETTE.Y);
+      if (!has(c[0], c[1] + sc)) g.rect(c[0], c[1] + sc - 2, sc, 2, PALETTE.g); });
+    return w;
+  },
+  stone(x, y, w, h) {                                         // a block of masonry with a dark outline
+    g.rect(x - 1, y - 1, w + 2, h + 2, PALETTE.K); g.rect(x, y, w, h, PALETTE.a); g.rect(x, y, w, 1, PALETTE.f);
+    for (let j = 6; j < h; j += 6) { g.rect(x, y + j, w, 1, PALETTE.c); const off = (j / 6) % 2 ? 0 : 5; for (let i = off + 4; i < w; i += 10) g.rect(x + i, y + j - 5, 1, 5, PALETTE.c); }
+    g.rect(x + w - 2, y, 2, h, PALETTE.c);
+  },
+  crenel(x, y, w) { for (let i = 0; i + 5 <= w; i += 9) { g.rect(x + i - 1, y - 6, 7, 7, PALETTE.K); g.rect(x + i, y - 5, 5, 6, PALETTE.a); g.rect(x + i, y - 5, 5, 1, PALETTE.f); } },
+  roof(cx, top, h, hw, col, dark) {                           // a pointed red roof
+    for (let k = 0; k < h; k++) { const w = Math.round(hw * (k + 1) / h); g.rect(cx - w - 1, top + k, 2 * w + 2, 1, PALETTE.K); }
+    for (let k = 0; k < h; k++) { const w = Math.round(hw * (k + 1) / h); g.rect(cx - w, top + k, 2 * w, 1, col); g.rect(cx + Math.round(w * 0.35), top + k, w - Math.round(w * 0.35), 1, dark); }
+  },
+  flag(x, y, t, col) {                                        // pole + waving pennant
+    g.rect(x, y, 1, 18, PALETTE.K); g.rect(x - 1, y - 1, 3, 2, PALETTE.G);
+    for (let i = 0; i < 12; i++) { const wv = REDUCED ? 0 : Math.round(Math.sin((t * 0.12) - i * 0.5) * (1 + i * 0.12)); const hh = 7 - (i >> 2) * 2; g.rect(x + 1 + i, y + 2 + wv, 1, hh + 2, PALETTE.K); g.rect(x + 1 + i, y + 3 + wv, 1, hh, col); }
+  },
+  arrowSlit(x, y, lit) { g.rect(x - 1, y - 1, 5, 11, PALETTE.K); g.rect(x, y, 3, 9, lit ? PALETTE.O : PALETTE.H); if (lit) g.rect(x + 1, y + 2, 1, 5, PALETTE.Y); },
+  draw() {
+    const t = state.t, R = REDUCED;
+    // dusk sky in bands, a low sun, a few stars
+    const sky = ['#1A162C', '#231E48', '#2E2A66', '#44347A', '#6A3C86', '#A24A7C', '#D8586C', '#F27A52', '#FF9E3C', '#FFC456'];
+    sky.forEach((c, i) => g.rect(0, i * 14, W, 14, c));
+    for (let i = 0; i < 18; i++) { const sx = (i * 53 + 17) % W, sy = (i * 29 + 5) % 52; if (R || (t + i * 13) % 90 > 6) g.rect(sx, sy, 1, 1, i % 3 ? '#CFC8FF' : PALETTE.W); }
+    for (let r = 26; r > 0; r -= 1) { const w = Math.round(Math.sqrt(26 * 26 - (r - 0) * (r - 0)) * 1); g.rect(160 - w, 118 - r, 2 * w, 1, r > 22 ? '#FFD870' : PALETTE.Y); }
+    // clouds drift slowly; two birds
+    [[30, 78, 0.05], [210, 66, 0.03], [120, 92, 0.04]].forEach(function (c) { const cx = Math.round(((c[0] + (R ? 0 : t * c[2])) % (W + 60)) - 30); g.rect(cx, c[1], 26, 3, '#7A4A8C'); g.rect(cx + 5, c[1] - 2, 14, 3, '#7A4A8C'); g.rect(cx + 2, c[1] + 3, 20, 1, '#5A3C84'); });
+    [[40, 40], [268, 54]].forEach(function (b, i) { const bx = Math.round((b[0] + (R ? 0 : t * 0.2 * (i ? -1 : 1)) + W) % W), by = b[1] + (R ? 0 : Math.round(Math.sin(t * 0.08 + i) * 2)), up = !R && (t >> 3) % 2; g.rect(bx, by + (up ? 0 : 1), 3, 1, PALETTE.K); g.rect(bx + 3, by + (up ? 1 : 0), 3, 1, PALETTE.K); });
+    // far hills and the near ones
+    for (let x = 0; x < W; x++) { const h1 = 22 + Math.round(7 * Math.sin(x / 31) + 4 * Math.sin(x / 11)); g.rect(x, 146 - h1, 1, h1, '#4A2E6A'); }
+    for (let x = 0; x < W; x++) { const h2 = 10 + Math.round(5 * Math.sin(x / 19 + 2) + 3 * Math.sin(x / 7)); g.rect(x, 146 - h2, 1, h2, '#2C2450'); }
+    // the castle
+    const S = this.stone, C = this.crenel, T = this.roof;
+    S(76, 108, 168, 38); C(76, 108, 168);                                        // curtain wall
+    S(66, 90, 34, 56); C(66, 90, 34); S(220, 90, 34, 56); C(220, 90, 34);        // side towers
+    T(83, 70, 19, 22, PALETTE.R, PALETTE.r); T(237, 70, 19, 22, PALETTE.R, PALETTE.r);
+    S(124, 78, 72, 68); C(124, 78, 72);                                          // the keep
+    T(160, 58, 19, 20, PALETTE.R, PALETTE.r);
+    this.arrowSlit(81, 98, true); this.arrowSlit(235, 98, (t >> 5) % 3 !== 0); this.arrowSlit(142, 88, true); this.arrowSlit(174, 88, true); this.arrowSlit(158, 86, false);
+    this.arrowSlit(98, 118, false); this.arrowSlit(216, 118, true);
+    // the gate: arch, portcullis, a warm glow inside
+    g.rect(143, 117, 34, 30, PALETTE.K); g.rect(145, 119, 30, 28, '#FFB04A'); g.rect(147, 121, 26, 26, '#FF8E28'); g.rect(149, 123, 22, 24, '#7A3A1E');
+    g.rect(143, 117, 34, 3, PALETTE.f); g.rect(141, 115, 38, 3, PALETTE.K);
+    for (let i = 0; i < 5; i++) g.rect(150 + i * 5, 121, 2, 26, PALETTE.d); for (let j = 0; j < 3; j++) g.rect(147, 127 + j * 7, 26, 2, PALETTE.d);
+    // torches either side of the gate
+    [137, 183].forEach(function (tx, i) { g.rect(tx, 130, 2, 12, PALETTE.n); g.rect(tx - 1, 128, 4, 3, PALETTE.G); const fl = R ? 0 : ((t >> 2) + i) % 3; g.rect(tx - 1, 122 - fl, 4, 6 + fl, PALETTE.O); g.rect(tx, 124 - fl, 2, 4, PALETTE.Y); });
+    // ground: grass, a dirt road up to the gate, earth below
+    g.rect(0, 146, W, 6, PALETTE.p); g.rect(0, 146, W, 1, PALETTE.P); g.rect(0, 152, W, 28, PALETTE.e); g.rect(0, 152, W, 1, PALETTE.q);
+    for (let x = 0; x < W; x += 14) { g.rect(x + (x % 28 ? 3 : 8), 158 + (x % 3) * 6, 5, 1, PALETTE.q); g.rect(x, 170, 6, 1, PALETTE.j); }
+    for (let k = 0; k < 6; k++) g.rect(142 - k * 2, 146 + k, 36 + k * 4, 1, PALETTE.j);
+    // the title ribbon and the lettering
+    const rx0 = 52, rx1 = 268, ry = 26, rh = 28;
+    g.rect(rx0 - 1, ry - 1, rx1 - rx0 + 2, rh + 2, PALETTE.K); g.rect(rx0, ry, rx1 - rx0, rh, PALETTE.r); g.rect(rx0, ry, rx1 - rx0, 3, PALETTE.R); g.rect(rx0, ry + rh - 3, rx1 - rx0, 3, '#7A1818');
+    for (let k = 0; k < 6; k++) { g.rect(rx0 - 6 + k, ry + k * 3 - 1, 1, 1, PALETTE.K); }
+    g.rect(rx0 - 12, ry + 6, 12, rh - 8, PALETTE.K); g.rect(rx0 - 11, ry + 7, 11, rh - 10, '#7A1818'); g.rect(rx1, ry + 6, 12, rh - 8, PALETTE.K); g.rect(rx1, ry + 7, 11, rh - 10, '#7A1818');
+    for (let k = 0; k < 6; k++) { g.rect(rx0 - 12, ry + 6 + k, 6 - k, 1, PALETTE.H); g.rect(rx1 + 12 - 6 + k, ry + 6 + k, 6 - k, 1, PALETTE.H); }
+    this.word("KNIGHT'S", 2, 3); this.word('KEEP', 30, 3);
+    this.flag(83, 52, t, PALETTE.B); this.flag(237, 52, t + 20, PALETTE.B);
+    g.rect(158, 53, 5, 6, PALETTE.K); g.rect(159, 54, 3, 5, PALETTE.G);                            // gold finial on the keep roof
+    g.rect(rx0 + 6, ry + 13, 22, 2, PALETTE.G); g.rect(rx1 - 28, ry + 13, 22, 2, PALETTE.G);   // gold trim either side of the word
+    // the knight in front, twice life size, breathing
+    const kn = ART[(R ? 0 : (t >> 5) % 2) ? 'knight.idle2' : 'knight'], kw = kn.w * 2, kh = kn.h * 2, kx = 78, ky = 156 - kh;
+    g.rect(kx + 2, 154, kw - 2, 4, '#3A5A30');                                   // shadow on the grass
+    ctx.drawImage(kn.c, kx, ky, kw, kh);
+    // the one control: a big gold play triangle that pulses; the whole screen is the button
+    const pu = R ? 0 : Math.round(Math.sin(t * 0.1) * 1.5), px = 254, py = 152;
+    g.rect(px - 20, py - 14, 40, 28, PALETTE.K); g.rect(px - 19, py - 13, 38, 26, '#303A56'); g.rect(px - 19, py - 13, 38, 2, PALETTE.f);
+    for (let k = 0; k < 14 + pu; k++) { const hh = 14 + pu - k; g.rect(px - 7 + k, py - hh, 1, 2 * hh, PALETTE.K); }
+    for (let k = 0; k < 12 + pu; k++) { const hh = 12 + pu - k - 1; if (hh > 0) g.rect(px - 6 + k, py - hh, 1, 2 * hh, k < 2 ? PALETTE.Y : PALETTE.G); }
+  },
+};
+
 const Game = {
   mode: 'map', showSet: false, queue: [], bt: 0, nowOverride: null, lastEvents: null,
   now() { return this.nowOverride != null ? this.nowOverride : Date.now(); },
@@ -2967,6 +3058,7 @@ const Game = {
   },
   endBadge() { this.queue.shift(); if (this.queue.length) this.bt = 0; else this.toMap(); },
   onTap(x, y) {
+    if (this.mode === 'title') { this.mode = 'map'; Sfx.play('coin'); return; }          // one tap anywhere starts the game
     if (Demo.on) { Demo.finish(); return; }                                   // any tap ends the demonstration
     if (this.mode === 'room') { ROOM_MODULES[Save.data.lastRoom].onTap(x, y); return; }
     if (this.mode === 'badge') { this.endBadge(); return; }                // any tap skips the scene
@@ -3085,6 +3177,7 @@ const Game = {
       if (Demo.on) Demo.draw();
       else if (rm.phase === 'clear' && Save.data.settings.speedSeal) this.drawSeal();
     } else if (this.mode === 'badge') this.drawBadge();
+    else if (this.mode === 'title') Title.draw();
     else this.drawMap();
   },
 };
@@ -3207,6 +3300,7 @@ function boot() {
   bakeAll();
   Save.load(Date.now()); Game.refreshArt();
   resize();
+  if (!DEBUG || params.get('title') === '1') Game.mode = 'title';          // the player always starts at the title screen; debug skips it unless ?title=1
   if (DEBUG && (params.get('view') === 'combat' || params.get('rung'))) { state.scene = 'combat'; Combat.init(parseInt(params.get('rung'), 10) || 1, params.get('seed') ? parseInt(params.get('seed'), 10) : null); }
   else Combat.rng = makeRng(params.get('seed') && DEBUG ? parseInt(params.get('seed'), 10) : (Math.random() * 4294967296) >>> 0);
   if (DEBUG) {
@@ -3222,7 +3316,7 @@ function boot() {
       jumpToRoom(id) { state.scene = 'game'; Game.enterRoom(id, params.get('demo') !== '1'); },
       enterWithDemo(id) { state.scene = 'game'; Game.enterRoom(id, false); },
       Sfx: Sfx, Voice: Voice, Demo: Demo, Parent: Parent, Hold: Hold, Help: Help, setReduced(v) { REDUCED = !!v; },
-      grantBadge(id) { Game.grantBadge(id); }, wipe() { Save.wipe(Date.now()); Game.refreshArt(); Game.mode = 'map'; state.scene = 'game'; },
+      showTitle() { state.scene = 'game'; Game.mode = 'title'; }, grantBadge(id) { Game.grantBadge(id); }, wipe() { Save.wipe(Date.now()); Game.refreshArt(); Game.mode = 'map'; state.scene = 'game'; },
       setNow(ms) { Game.nowOverride = ms; },
       step(n) { for (let i = 0; i < (n || 1); i++) { state.frame++; state.t++; if (state.scene === 'combat') Combat.update(); else if (state.scene === 'game') Game.update(); } draw(); },
       tap(x, y) { onTap(x, y); },
